@@ -1,0 +1,699 @@
+/* =========================================================
+   Резюмио — конструктор резюме
+   Логика формы, живой предпросмотр, экспорт в PDF
+   ========================================================= */
+
+/* ---------- Конфигурация оплаты ----------
+   'test'  — тестовый режим, PDF скачивается без оплаты
+   'live'  — реальная оплата через PAYMENT_URL (подключить позже)
+--------------------------------------------- */
+const PAYMENT = {
+  mode: 'test',
+  price: 99,
+  url: '' // напр. ссылка на оплату ЮKassa / Робокассы
+};
+
+const STORAGE_KEY = 'rezumeio_draft_v1';
+const ACCESS_KEY  = 'rezumeio_access_v1';
+const ACCESS_TTL  = 24 * 60 * 60 * 1000; // 24 часа
+
+/* ---------- Состояние ---------- */
+function emptyState() {
+  return {
+    personal: { lastName:'', firstName:'', middleName:'', position:'', birthDate:'', city:'', phone:'', email:'', photo:'' },
+    about: '',
+    experience: [{ company:'', position:'', start:'', end:'', current:false, duties:'' }],
+    education: [{ school:'', specialty:'', start:'', end:'' }],
+    skills: [],
+    languages: [{ lang:'', level:'' }],
+    extra: '',
+    template: 'classic'
+  };
+}
+let state = emptyState();
+
+/* ---------- Утилиты ---------- */
+const $  = (s, r=document) => r.querySelector(s);
+const $$ = (s, r=document) => Array.from(r.querySelectorAll(s));
+const esc = (s='') => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function toast(msg, isError=false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.toggle('error', isError);
+  t.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove('show'), 2800);
+}
+
+function hasAccess() {
+  try {
+    const ts = Number(localStorage.getItem(ACCESS_KEY) || 0);
+    return Date.now() - ts < ACCESS_TTL;
+  } catch { return false; }
+}
+function grantAccess() {
+  try { localStorage.setItem(ACCESS_KEY, String(Date.now())); } catch {}
+}
+
+/* ---------- Сохранение / загрузка ---------- */
+function saveState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const el = $('#saveStatus');
+    el.textContent = '✓ Сохранено';
+    el.classList.add('saved');
+    clearTimeout(saveState._t);
+    saveState._t = setTimeout(() => {
+      el.textContent = 'Черновик сохраняется автоматически';
+      el.classList.remove('saved');
+    }, 1600);
+  } catch {}
+}
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    state = Object.assign(emptyState(), parsed);
+    state.personal = Object.assign(emptyState().personal, parsed.personal || {});
+    if (!Array.isArray(state.experience) || !state.experience.length) state.experience = emptyState().experience;
+    if (!Array.isArray(state.education) || !state.education.length) state.education = emptyState().education;
+    if (!Array.isArray(state.languages) || !state.languages.length) state.languages = emptyState().languages;
+    if (!Array.isArray(state.skills)) state.skills = [];
+  } catch {}
+}
+
+/* ---------- Привязка простых полей ---------- */
+function bindPersonalFields() {
+  const map = { lastName:'#lastName', firstName:'#firstName', middleName:'#middleName', position:'#position',
+                birthDate:'#birthDate', city:'#city', phone:'#phone', email:'#email' };
+  for (const [key, sel] of Object.entries(map)) {
+    const input = $(sel);
+    input.value = state.personal[key] || '';
+    input.addEventListener('input', () => {
+      state.personal[key] = input.value;
+      scheduleRender(); saveState();
+    });
+  }
+  const about = $('#about');
+  about.value = state.about || '';
+  about.addEventListener('input', () => { state.about = about.value; scheduleRender(); saveState(); });
+
+  const extra = $('#extra');
+  extra.value = state.extra || '';
+  extra.addEventListener('input', () => { state.extra = extra.value; scheduleRender(); saveState(); });
+}
+
+/* ---------- Фото ---------- */
+function bindPhoto() {
+  $('#photoInput').addEventListener('change', e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => resizeImage(ev.target.result, 420, dataUrl => {
+      state.personal.photo = dataUrl;
+      renderPhotoPreview();
+      scheduleRender(); saveState();
+    });
+    reader.readAsDataURL(file);
+  });
+  $('#photoRemove').addEventListener('click', () => {
+    state.personal.photo = '';
+    renderPhotoPreview();
+    scheduleRender(); saveState();
+  });
+  renderPhotoPreview();
+}
+function renderPhotoPreview() {
+  const box = $('#photoPreview');
+  box.innerHTML = state.personal.photo ? `<img src="${state.personal.photo}" alt="">` : 'Фото';
+}
+function resizeImage(src, maxSide, cb) {
+  const img = new Image();
+  img.onload = () => {
+    let { width: w, height: h } = img;
+    const k = Math.min(1, maxSide / Math.max(w, h));
+    w = Math.round(w * k); h = Math.round(h * k);
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+    cb(canvas.toDataURL('image/jpeg', 0.9));
+  };
+  img.src = src;
+}
+
+/* ---------- Опыт работы ---------- */
+function renderExperience() {
+  const box = $('#expList');
+  box.innerHTML = state.experience.map((item, i) => `
+    <div class="exp-item" data-i="${i}">
+      ${state.experience.length > 1 ? `<button class="item-remove" type="button" data-del-exp="${i}" title="Удалить">×</button>` : ''}
+      <div class="field-row">
+        <label class="field"><span>Должность</span><input type="text" data-exp="position" data-i="${i}" value="${esc(item.position)}" placeholder="Менеджер по продажам"></label>
+        <label class="field"><span>Компания</span><input type="text" data-exp="company" data-i="${i}" value="${esc(item.company)}" placeholder="ООО «Ромашка»"></label>
+      </div>
+      <div class="field-row">
+        <label class="field"><span>Начало</span><input type="text" data-exp="start" data-i="${i}" value="${esc(item.start)}" placeholder="Март 2020"></label>
+        <label class="field"><span>Окончание</span><input type="text" data-exp="end" data-i="${i}" value="${esc(item.end)}" placeholder="Август 2024" ${item.current ? 'disabled' : ''}></label>
+      </div>
+      <label class="check"><input type="checkbox" data-exp="current" data-i="${i}" ${item.current ? 'checked' : ''}> Работаю здесь по настоящее время</label>
+      <label class="field"><span>Обязанности и достижения (по одному пункту в строке)</span>
+        <textarea data-exp="duties" data-i="${i}" rows="4" placeholder="Увеличил продажи на 30%&#10;Вёл переговоры с ключевыми клиентами">${esc(item.duties)}</textarea>
+      </label>
+    </div>`).join('');
+
+  $$('[data-exp]', box).forEach(el => {
+    const ev = el.type === 'checkbox' ? 'change' : 'input';
+    el.addEventListener(ev, () => {
+      const i = Number(el.dataset.i), key = el.dataset.exp;
+      if (key === 'current') {
+        state.experience[i].current = el.checked;
+        renderExperience();
+      } else {
+        state.experience[i][key] = el.value;
+      }
+      scheduleRender(); saveState();
+    });
+  });
+  $$('[data-del-exp]', box).forEach(btn => btn.addEventListener('click', () => {
+    state.experience.splice(Number(btn.dataset.delExp), 1);
+    renderExperience(); scheduleRender(); saveState();
+  }));
+}
+
+/* ---------- Образование ---------- */
+function renderEducation() {
+  const box = $('#eduList');
+  box.innerHTML = state.education.map((item, i) => `
+    <div class="edu-item" data-i="${i}">
+      ${state.education.length > 1 ? `<button class="item-remove" type="button" data-del-edu="${i}" title="Удалить">×</button>` : ''}
+      <label class="field"><span>Учебное заведение</span><input type="text" data-edu="school" data-i="${i}" value="${esc(item.school)}" placeholder="СПбГУ"></label>
+      <label class="field"><span>Специальность / факультет</span><input type="text" data-edu="specialty" data-i="${i}" value="${esc(item.specialty)}" placeholder="Экономика и управление"></label>
+      <div class="field-row">
+        <label class="field"><span>Год начала</span><input type="text" data-edu="start" data-i="${i}" value="${esc(item.start)}" placeholder="2015"></label>
+        <label class="field"><span>Год окончания</span><input type="text" data-edu="end" data-i="${i}" value="${esc(item.end)}" placeholder="2019"></label>
+      </div>
+    </div>`).join('');
+
+  $$('[data-edu]', box).forEach(el => el.addEventListener('input', () => {
+    const i = Number(el.dataset.i);
+    state.education[i][el.dataset.edu] = el.value;
+    scheduleRender(); saveState();
+  }));
+  $$('[data-del-edu]', box).forEach(btn => btn.addEventListener('click', () => {
+    state.education.splice(Number(btn.dataset.delEdu), 1);
+    renderEducation(); scheduleRender(); saveState();
+  }));
+}
+
+/* ---------- Навыки ---------- */
+function renderSkills() {
+  const box = $('#skillTags');
+  box.innerHTML = state.skills.map((s, i) =>
+    `<span class="tag">${esc(s)}<button type="button" data-del-skill="${i}" title="Удалить">×</button></span>`).join('');
+  $$('[data-del-skill]', box).forEach(btn => btn.addEventListener('click', () => {
+    state.skills.splice(Number(btn.dataset.delSkill), 1);
+    renderSkills(); scheduleRender(); saveState();
+  }));
+}
+function addSkillFromInput() {
+  const input = $('#skillInput');
+  const val = input.value.trim().replace(/,$/, '');
+  if (!val) return;
+  if (!state.skills.includes(val)) {
+    state.skills.push(val);
+    renderSkills(); scheduleRender(); saveState();
+  }
+  input.value = '';
+  input.focus();
+}
+
+/* ---------- Языки ---------- */
+const LEVELS = ['', 'Родной', 'C2', 'C1', 'B2', 'B1', 'A2', 'A1'];
+function renderLanguages() {
+  const box = $('#langList');
+  box.innerHTML = state.languages.map((item, i) => `
+    <div class="field-row" style="align-items:flex-end">
+      <label class="field"><span>Язык</span><input type="text" data-lang="lang" data-i="${i}" value="${esc(item.lang)}" placeholder="Английский"></label>
+      <label class="field" style="max-width:140px"><span>Уровень</span>
+        <select data-lang="level" data-i="${i}">
+          ${LEVELS.map(l => `<option value="${l}" ${item.level===l?'selected':''}>${l || '—'}</option>`).join('')}
+        </select>
+      </label>
+      ${state.languages.length > 1 ? `<button class="item-remove" style="position:static" type="button" data-del-lang="${i}" title="Удалить">×</button>` : ''}
+    </div>`).join('');
+
+  $$('[data-lang]', box).forEach(el => {
+    const ev = el.tagName === 'SELECT' ? 'change' : 'input';
+    el.addEventListener(ev, () => {
+      state.languages[Number(el.dataset.i)][el.dataset.lang] = el.value;
+      scheduleRender(); saveState();
+    });
+  });
+  $$('[data-del-lang]', box).forEach(btn => btn.addEventListener('click', () => {
+    state.languages.splice(Number(btn.dataset.delLang), 1);
+    renderLanguages(); scheduleRender(); saveState();
+  }));
+}
+
+/* =========================================================
+   РЕНДЕР ПРЕДПРОСМОТРА
+   ========================================================= */
+
+function buildData() {
+  const p = state.personal;
+  const fio = [p.lastName, p.firstName, p.middleName].map(s => (s || '').trim()).filter(Boolean).join(' ');
+  const exp = state.experience.filter(e => e.position || e.company || e.duties);
+  const edu = state.education.filter(e => e.school || e.specialty);
+  const langs = state.languages.filter(l => l.lang);
+  return { fio: fio || 'Ваше имя', p, about: state.about.trim(), exp, edu, langs,
+           skills: state.skills, extra: state.extra.trim() };
+}
+
+function period(start, end, current) {
+  const s = (start || '').trim();
+  const e = current ? 'настоящее время' : (end || '').trim();
+  if (!s && !e) return '';
+  return `${s}${s && e ? ' — ' : ''}${e}`;
+}
+
+function dutiesList(text) {
+  const lines = (text || '').split('\n').map(s => s.trim()).filter(Boolean);
+  if (!lines.length) return '';
+  if (lines.length === 1) return `<div class="rs-text" style="margin-top:4px">${esc(lines[0])}</div>`;
+  return `<ul class="rs-duties">${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>`;
+}
+
+function contactItems(d) {
+  const items = [];
+  if (d.p.phone) items.push({ label: 'Телефон', value: d.p.phone });
+  if (d.p.email) items.push({ label: 'Email', value: d.p.email });
+  if (d.p.city) items.push({ label: 'Город', value: d.p.city });
+  if (d.p.birthDate) items.push({ label: 'Дата рождения', value: d.p.birthDate });
+  return items;
+}
+
+/* --- Классический --- */
+function tplClassic(d) {
+  const contacts = contactItems(d).map(c => `<span>${esc(c.value)}</span>`).join('');
+  const photo = d.p.photo ? `<img class="rs-photo" src="${d.p.photo}" alt="">` : '';
+  const expHtml = d.exp.length ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Опыт работы</div>
+      ${d.exp.map(e => `
+        <div class="rs-entry">
+          <div class="rs-entry-top">
+            <div>
+              <div class="rs-entry-role">${esc(e.position || 'Должность')}</div>
+              <div class="rs-entry-org">${esc(e.company || '')}</div>
+            </div>
+            <div class="rs-entry-date">${esc(period(e.start, e.end, e.current))}</div>
+          </div>
+          ${dutiesList(e.duties)}
+        </div>`).join('')}
+    </div>` : '';
+  const eduHtml = d.edu.length ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Образование</div>
+      ${d.edu.map(e => `
+        <div class="rs-entry">
+          <div class="rs-entry-top">
+            <div>
+              <div class="rs-entry-role">${esc(e.school || 'Учебное заведение')}</div>
+              <div class="rs-entry-org">${esc(e.specialty || '')}</div>
+            </div>
+            <div class="rs-entry-date">${esc(period(e.start, e.end, false))}</div>
+          </div>
+        </div>`).join('')}
+    </div>` : '';
+  const skillsHtml = d.skills.length ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Навыки</div>
+      <div class="rs-chips">${d.skills.map(s => `<span class="rs-chip">${esc(s)}</span>`).join('')}</div>
+    </div>` : '';
+  const langsHtml = d.langs.length ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Языки</div>
+      <div class="rs-langs">${d.langs.map(l => `<span><b>${esc(l.lang)}</b>${l.level ? ' — ' + esc(l.level) : ''}</span>`).join('')}</div>
+    </div>` : '';
+  const aboutHtml = d.about ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">О себе</div>
+      <div class="rs-text">${esc(d.about)}</div>
+    </div>` : '';
+  const extraHtml = d.extra ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Дополнительно</div>
+      <div class="rs-text">${esc(d.extra)}</div>
+    </div>` : '';
+
+  return `
+  <div class="resume rs-classic">
+    <div class="rs-head">
+      <div style="flex:1">
+        <div class="rs-name">${esc(d.fio)}</div>
+        <div class="rs-pos">${esc(d.p.position || 'Желаемая должность')}</div>
+        <div class="rs-contacts">${contacts}</div>
+      </div>
+      ${photo}
+    </div>
+    ${aboutHtml}${expHtml}${eduHtml}${skillsHtml}${langsHtml}${extraHtml}
+  </div>`;
+}
+
+/* --- Современный --- */
+function tplModern(d) {
+  const contacts = contactItems(d).map(c =>
+    `<div class="rs-side-contact"><b>${esc(c.label)}</b>${esc(c.value)}</div>`).join('');
+  const initials = (d.fio || 'Р').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  const photo = d.p.photo
+    ? `<img class="rs-side-photo" src="${d.p.photo}" alt="">`
+    : `<div class="rs-side-noPHoto">${esc(initials)}</div>`;
+  const expHtml = d.exp.length ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Опыт работы</div>
+      ${d.exp.map(e => `
+        <div class="rs-entry">
+          <div class="rs-entry-top">
+            <div>
+              <div class="rs-entry-role">${esc(e.position || 'Должность')}</div>
+              <div class="rs-entry-org">${esc(e.company || '')}</div>
+            </div>
+            <div class="rs-entry-date">${esc(period(e.start, e.end, e.current))}</div>
+          </div>
+          ${dutiesList(e.duties)}
+        </div>`).join('')}
+    </div>` : '';
+  const eduHtml = d.edu.length ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Образование</div>
+      ${d.edu.map(e => `
+        <div class="rs-entry">
+          <div class="rs-entry-top">
+            <div>
+              <div class="rs-entry-role">${esc(e.school || 'Учебное заведение')}</div>
+              <div class="rs-entry-org">${esc(e.specialty || '')}</div>
+            </div>
+            <div class="rs-entry-date">${esc(period(e.start, e.end, false))}</div>
+          </div>
+        </div>`).join('')}
+    </div>` : '';
+  const aboutHtml = d.about ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">О себе</div>
+      <div class="rs-text">${esc(d.about)}</div>
+    </div>` : '';
+  const extraHtml = d.extra ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Дополнительно</div>
+      <div class="rs-text">${esc(d.extra)}</div>
+    </div>` : '';
+
+  return `
+  <div class="resume rs-modern">
+    <aside class="rs-side">
+      ${photo}
+      ${contacts ? `<div class="rs-side-title">Контакты</div>${contacts}` : ''}
+      ${d.skills.length ? `<div class="rs-side-title">Навыки</div><div class="rs-chips">${d.skills.map(s => `<span class="rs-chip">${esc(s)}</span>`).join('')}</div>` : ''}
+      ${d.langs.length ? `<div class="rs-side-title">Языки</div><div class="rs-langs">${d.langs.map(l => `<span><b>${esc(l.lang)}</b>${l.level ? ' — ' + esc(l.level) : ''}</span>`).join('')}</div>` : ''}
+    </aside>
+    <div class="rs-main">
+      <div class="rs-name">${esc(d.fio)}</div>
+      <div class="rs-pos">${esc(d.p.position || 'Желаемая должность')}</div>
+      ${aboutHtml}${expHtml}${eduHtml}${extraHtml}
+    </div>
+  </div>`;
+}
+
+/* --- Минимализм --- */
+function tplMinimal(d) {
+  const contacts = contactItems(d).map(c => `<span>${esc(c.value)}</span>`).join('');
+  const expHtml = d.exp.length ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Опыт работы</div>
+      ${d.exp.map(e => `
+        <div class="rs-entry">
+          <div class="rs-entry-top">
+            <div>
+              <div class="rs-entry-role">${esc(e.position || 'Должность')}</div>
+              <div class="rs-entry-org">${esc(e.company || '')}</div>
+            </div>
+            <div class="rs-entry-date">${esc(period(e.start, e.end, e.current))}</div>
+          </div>
+          ${dutiesList(e.duties)}
+        </div>`).join('')}
+    </div>` : '';
+  const eduHtml = d.edu.length ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Образование</div>
+      ${d.edu.map(e => `
+        <div class="rs-entry">
+          <div class="rs-entry-top">
+            <div>
+              <div class="rs-entry-role">${esc(e.school || 'Учебное заведение')}</div>
+              <div class="rs-entry-org">${esc(e.specialty || '')}</div>
+            </div>
+            <div class="rs-entry-date">${esc(period(e.start, e.end, false))}</div>
+          </div>
+        </div>`).join('')}
+    </div>` : '';
+  const aboutHtml = d.about ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">О себе</div>
+      <div class="rs-text">${esc(d.about)}</div>
+    </div>` : '';
+  const skillsHtml = d.skills.length ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Навыки</div>
+      <div class="rs-chips">${d.skills.map(s => `<span class="rs-chip">${esc(s)}</span>`).join('')}</div>
+    </div>` : '';
+  const langsHtml = d.langs.length ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Языки</div>
+      <div class="rs-langs">${d.langs.map(l => `<span><b>${esc(l.lang)}</b>${l.level ? ' — ' + esc(l.level) : ''}</span>`).join('')}</div>
+    </div>` : '';
+  const extraHtml = d.extra ? `
+    <div class="rs-sec">
+      <div class="rs-sec-title">Дополнительно</div>
+      <div class="rs-text">${esc(d.extra)}</div>
+    </div>` : '';
+
+  return `
+  <div class="resume rs-minimal">
+    <div class="rs-head">
+      <div class="rs-name">${esc(d.fio)}</div>
+      <div class="rs-pos">${esc(d.p.position || 'Желаемая должность')}</div>
+      <div class="rs-contacts">${contacts}</div>
+    </div>
+    ${aboutHtml}${expHtml}${eduHtml}${skillsHtml}${langsHtml}${extraHtml}
+  </div>`;
+}
+
+const TEMPLATES = { classic: tplClassic, modern: tplModern, minimal: tplMinimal };
+
+let renderTimer = null;
+function scheduleRender() {
+  clearTimeout(renderTimer);
+  renderTimer = setTimeout(renderPreview, 60);
+}
+function renderPreview() {
+  const tpl = TEMPLATES[state.template] || tplClassic;
+  const paper = $('#paper');
+  const scrollTop = $('#previewScroll').scrollTop;
+  paper.innerHTML = tpl(buildData());
+  $('#previewScroll').scrollTop = scrollTop;
+}
+
+/* ---------- Переключение шаблона ---------- */
+function bindTemplateSwitch() {
+  $$('.tpl-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tpl === state.template);
+    btn.addEventListener('click', () => {
+      state.template = btn.dataset.tpl;
+      $$('.tpl-btn').forEach(b => b.classList.toggle('active', b === btn));
+      renderPreview(); saveState();
+    });
+  });
+}
+
+/* ---------- Зум ---------- */
+let zoom = 0.85;
+function applyZoom() {
+  $('#paperWrap').style.setProperty('--zoom', zoom);
+  $('#zoomLabel').textContent = Math.round(zoom * 100) + '%';
+}
+function bindZoom() {
+  $('#zoomIn').addEventListener('click', () => { zoom = Math.min(1.4, +(zoom + 0.1).toFixed(2)); applyZoom(); });
+  $('#zoomOut').addEventListener('click', () => { zoom = Math.max(0.35, +(zoom - 0.1).toFixed(2)); applyZoom(); });
+  fitZoom();
+  window.addEventListener('resize', fitZoom);
+}
+function fitZoom() {
+  const pane = $('#previewScroll');
+  if (!pane || !pane.clientWidth) return;
+  const avail = pane.clientWidth - 56;
+  zoom = Math.max(0.35, Math.min(1, +(avail / 794).toFixed(2)));
+  applyZoom();
+}
+
+/* ---------- Мобильные вкладки ---------- */
+function bindMobileTabs() {
+  $$('.mtab').forEach(tab => tab.addEventListener('click', () => {
+    $$('.mtab').forEach(t => t.classList.toggle('active', t === tab));
+    const isForm = tab.dataset.pane === 'form';
+    $('#formPane').classList.toggle('mobile-hide', !isForm);
+    $('#previewPane').classList.toggle('mobile-show', !isForm);
+    if (!isForm) setTimeout(fitZoom, 50);
+  }));
+}
+
+/* =========================================================
+   СКАЧИВАНИЕ PDF
+   ========================================================= */
+function validate() {
+  const p = state.personal;
+  const missing = [];
+  if (!p.lastName.trim()) missing.push('фамилию');
+  if (!p.firstName.trim()) missing.push('имя');
+  if (!p.phone.trim()) missing.push('телефон');
+  if (!p.email.trim()) missing.push('email');
+  if (missing.length) {
+    toast('Заполните: ' + missing.join(', '), true);
+    return false;
+  }
+  return true;
+}
+
+async function generatePDF() {
+  if (!validate()) return;
+  const btn = $('#downloadBtn');
+  const oldText = btn.textContent;
+  btn.textContent = 'Готовим PDF…';
+  btn.disabled = true;
+
+  // клон в полном размере. Важно: держим его в точке 0,0 (за фоном),
+  // иначе html2canvas рендерит со сдвигом и обрезает левую часть.
+  const paper = $('#paper');
+  const clone = paper.cloneNode(true);
+  clone.style.width = '794px';
+  clone.style.minHeight = '1122px';
+  const holder = document.createElement('div');
+  holder.style.cssText = 'position:fixed;left:0;top:0;width:794px;background:#fff;z-index:-1;';
+  holder.appendChild(clone);
+  document.body.appendChild(holder);
+
+  const fio = [state.personal.lastName, state.personal.firstName].filter(Boolean).join('_') || 'resume';
+  const filename = `Резюме_${fio.replace(/\s+/g, '_')}.pdf`;
+
+  try {
+    // рендерим в canvas через html2pdf worker
+    const worker = html2pdf().set({
+      image: { type: 'jpeg', quality: 0.95 },
+      html2canvas: { scale: 3, useCORS: true, backgroundColor: '#ffffff', logging: false },
+      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait', compress: true }
+    }).from(clone);
+    await worker.toCanvas();
+    const canvas = await worker.get('canvas');
+
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+    const pw = pdf.internal.pageSize.getWidth();   // 210 мм
+    const ph = pdf.internal.pageSize.getHeight();  // 297 мм
+    const imgW = pw;
+    const imgH = canvas.height * pw / canvas.width;
+    const pxPerPage = Math.round(canvas.width * ph / pw);
+
+    if (imgH <= ph + 0.3) {
+      // одна страница — вписываем целиком
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, imgW, imgH, undefined, 'FAST');
+    } else {
+      // контент длиннее листа — режем на страницы
+      let y = 0, page = 0;
+      while (y < canvas.height) {
+        const h = Math.min(pxPerPage, canvas.height - y);
+        const cut = document.createElement('canvas');
+        cut.width = canvas.width;
+        cut.height = h;
+        cut.getContext('2d').drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
+        if (page > 0) pdf.addPage();
+        pdf.addImage(cut.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, imgW, h * pw / canvas.width, undefined, 'FAST');
+        y += h; page++;
+      }
+    }
+    pdf.save(filename);
+    toast('PDF готов — проверьте загрузки');
+  } catch (err) {
+    console.error(err);
+    toast('Не удалось создать PDF. Попробуйте ещё раз.', true);
+  } finally {
+    holder.remove();
+    btn.textContent = oldText;
+    btn.disabled = false;
+  }
+}
+
+/* ---------- Оплата ---------- */
+function bindPayment() {
+  const modal = $('#payModal');
+  const open = () => modal.classList.add('show');
+  const close = () => modal.classList.remove('show');
+
+  const startDownload = () => {
+    if (hasAccess()) { generatePDF(); return; }
+    open();
+  };
+  $('#downloadBtn').addEventListener('click', startDownload);
+  $('#downloadBtn2').addEventListener('click', startDownload);
+  $('#modalClose').addEventListener('click', close);
+  $('#payLater').addEventListener('click', close);
+  modal.addEventListener('click', e => { if (e.target === modal) close(); });
+
+  $('#payBtn').addEventListener('click', () => {
+    if (PAYMENT.mode === 'live' && PAYMENT.url) {
+      // Здесь будет реальная оплата: редирект на платёжную ссылку
+      window.location.href = PAYMENT.url;
+      return;
+    }
+    // Тестовый режим
+    grantAccess();
+    close();
+    toast('Тестовый режим: оплата не подключена, скачиваем бесплатно');
+    setTimeout(generatePDF, 300);
+  });
+}
+
+/* ---------- Инициализация ---------- */
+document.addEventListener('DOMContentLoaded', () => {
+  loadState();
+  bindPersonalFields();
+  bindPhoto();
+  renderExperience();
+  renderEducation();
+  renderSkills();
+  renderLanguages();
+  bindTemplateSwitch();
+  bindZoom();
+  bindMobileTabs();
+  bindPayment();
+  renderPreview();
+
+  $('#addExp').addEventListener('click', () => {
+    state.experience.push({ company:'', position:'', start:'', end:'', current:false, duties:'' });
+    renderExperience(); saveState();
+    const items = $$('.exp-item');
+    items[items.length - 1]?.scrollIntoView({ behavior:'smooth', block:'center' });
+  });
+  $('#addEdu').addEventListener('click', () => {
+    state.education.push({ school:'', specialty:'', start:'', end:'' });
+    renderEducation(); saveState();
+  });
+  $('#addLang').addEventListener('click', () => {
+    state.languages.push({ lang:'', level:'' });
+    renderLanguages(); saveState();
+  });
+  $('#addSkill').addEventListener('click', addSkillFromInput);
+  $('#skillInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); addSkillFromInput(); }
+  });
+});
