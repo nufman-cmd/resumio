@@ -184,6 +184,23 @@ body.builder{background:var(--ui-soft);overflow:hidden}
 .rs-minimal .rs-chip{background:#F2F5F3;border-color:#E3EAE6;color:#33473E}
 .rs-minimal .rs-photo{display:none}
 
+/* hh-фильтры в резюме */
+.rs-hh{display:flex;flex-wrap:wrap;gap:5px 16px;margin-top:8px;font-size:11.5px;color:#4A6157}
+.rs-hh span{display:inline-flex;gap:4px}
+.rs-hh b{color:var(--ac0,#0B3D2E);font-weight:700}
+.rs-minimal .rs-hh{color:#5B6E66;font-size:11px;margin-top:7px}
+.rs-minimal .rs-hh b{color:#16281F;font-weight:600}
+.rs-modern .rs-hh{display:none}
+
+/* hh-фильтры в форме */
+.hh-fields{border:1px dashed var(--ui-a38,rgba(34,160,107,.35));border-radius:14px;padding:13px 14px 14px;display:flex;flex-direction:column;gap:12px;background:var(--ui-a06,rgba(34,160,107,.04))}
+.hh-head{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--g600,#146C4B)}
+.hh-head span{font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted,#6B7F76);margin-left:8px}
+.chip-picks{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.chip-pick{font:inherit;font-size:12px;font-weight:600;padding:6px 11px;border-radius:999px;border:1px solid var(--line,#DCE7E1);background:#fff;color:var(--muted,#5B6E66);cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.chip-pick:hover{border-color:var(--ui-a38,rgba(34,160,107,.38));color:var(--g700,#0F4F3A)}
+.chip-pick.on{background:var(--ac6,#DFF3E8);border-color:var(--ui-a45,rgba(34,160,107,.45));color:var(--g800,#0B3D2E);font-weight:800}
+
 /* ========== Модалка ========== */
 .modal-overlay{
   position:fixed;inset:0;background:var(--ui-a55);backdrop-filter:blur(4px);

@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css?v=5">
-<link rel="stylesheet" href="css/builder.css?v=16">
+<link rel="stylesheet" href="css/builder.css?v=17">
 </head>
 <body class="builder">
 
@@ -64,6 +64,54 @@
           <div class="field-row">
             <label class="field"><span>Телефон <b class="req">*</b></span><input type="text" id="phone" placeholder="+7 (999) 123-45-67" autocomplete="tel" inputmode="tel"></label>
             <label class="field"><span>Email <b class="req">*</b></span><input type="text" id="email" placeholder="ivan@mail.ru" autocomplete="email" inputmode="email"></label>
+          </div>
+          <div class="hh-fields">
+            <div class="hh-head">Для фильтров hh.ru <span>по ним рекрутеры ищут резюме</span></div>
+            <div class="field-row">
+              <label class="field"><span>Гражданство</span>
+                <select id="citizenship">
+                  <option value="">Не указывать</option>
+                  <option>Россия</option>
+                  <option>Беларусь</option>
+                  <option>Казахстан</option>
+                  <option>Армения</option>
+                  <option>Кыргызстан</option>
+                  <option>Узбекистан</option>
+                  <option>Азербайджан</option>
+                  <option>Молдова</option>
+                  <option>Грузия</option>
+                  <option>Украина</option>
+                  <option>Таджикистан</option>
+                  <option>Есть разрешение на работу в РФ</option>
+                </select>
+              </label>
+              <label class="field"><span>Переезд</span>
+                <select id="relocation">
+                  <option value="">Не указывать</option>
+                  <option>Готов к переезду</option>
+                  <option>Готов к командировкам</option>
+                  <option>Не готов к переезду</option>
+                </select>
+              </label>
+            </div>
+            <div class="field"><span>Занятость</span>
+              <div class="chip-picks" id="employmentPick">
+                <button type="button" class="chip-pick" data-val="Полная занятость">Полная</button>
+                <button type="button" class="chip-pick" data-val="Частичная занятость">Частичная</button>
+                <button type="button" class="chip-pick" data-val="Проектная работа">Проектная</button>
+                <button type="button" class="chip-pick" data-val="Стажировка">Стажировка</button>
+                <button type="button" class="chip-pick" data-val="Волонтёрство">Волонтёрство</button>
+              </div>
+            </div>
+            <div class="field"><span>График</span>
+              <div class="chip-picks" id="schedulePick">
+                <button type="button" class="chip-pick" data-val="Полный день">Полный день</button>
+                <button type="button" class="chip-pick" data-val="Сменный график">Сменный</button>
+                <button type="button" class="chip-pick" data-val="Гибкий график">Гибкий</button>
+                <button type="button" class="chip-pick" data-val="Удалённая работа">Удалёнка</button>
+                <button type="button" class="chip-pick" data-val="Вахта">Вахта</button>
+              </div>
+            </div>
           </div>
           <div class="photo-row">
             <div class="photo-preview" id="photoPreview">Фото</div>
@@ -201,7 +249,7 @@
 <script src="js/config.js?v=1"></script>
 <script src="js/hints.js?v=5"></script>
 <script src="js/autocomplete.js?v=9"></script>
-<script src="js/app.js?v=18"></script>
+<script src="js/app.js?v=19"></script>
 <script src="js/hints-ui.js?v=7"></script>
 </body>
 </html>

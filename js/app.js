@@ -20,7 +20,8 @@ const ACCESS_TTL  = 24 * 60 * 60 * 1000; // 24 часа
 /* ---------- Состояние ---------- */
 function emptyState() {
   return {
-    personal: { lastName:'', firstName:'', middleName:'', position:'', birthDate:'', city:'', phone:'', email:'', photo:'' },
+    personal: { lastName:'', firstName:'', middleName:'', position:'', birthDate:'', city:'', phone:'', email:'', photo:'',
+                citizenship:'', relocation:'', employment:[], schedule:[] },
     about: '',
     experience: [{ company:'', position:'', start:'', end:'', current:false, duties:'' }],
     education: [{ school:'', specialty:'', start:'', end:'' }],
@@ -79,6 +80,9 @@ function loadState() {
     const parsed = JSON.parse(raw);
     state = Object.assign(emptyState(), parsed);
     state.personal = Object.assign(emptyState().personal, parsed.personal || {});
+    ['employment', 'schedule'].forEach(k => {
+      if (!Array.isArray(state.personal[k])) state.personal[k] = [];
+    });
     if (!Array.isArray(state.experience) || !state.experience.length) state.experience = emptyState().experience;
     if (!Array.isArray(state.education) || !state.education.length) state.education = emptyState().education;
     if (!Array.isArray(state.languages) || !state.languages.length) state.languages = emptyState().languages;
@@ -121,6 +125,43 @@ function bindPersonalFields() {
   const extra = $('#extra');
   extra.value = state.extra || '';
   extra.addEventListener('input', () => { state.extra = extra.value; scheduleRender(); saveState(); });
+}
+
+/* ---------- hh-фильтры ---------- */
+function bindHhFields() {
+  const c = $('#citizenship');
+  if (c) {
+    c.value = state.personal.citizenship || '';
+    c.addEventListener('change', () => {
+      state.personal.citizenship = c.value;
+      scheduleRender(); saveState();
+    });
+  }
+  const r = $('#relocation');
+  if (r) {
+    r.value = state.personal.relocation || '';
+    r.addEventListener('change', () => {
+      state.personal.relocation = r.value;
+      scheduleRender(); saveState();
+    });
+  }
+  const picks = { employment: '#employmentPick', schedule: '#schedulePick' };
+  for (const [key, sel] of Object.entries(picks)) {
+    const box = $(sel);
+    if (!box) continue;
+    const paint = () => $$('.chip-pick', box).forEach(b => b.classList.toggle('on', state.personal[key].includes(b.dataset.val)));
+    paint();
+    box.addEventListener('click', e => {
+      const btn = e.target.closest('.chip-pick');
+      if (!btn) return;
+      const v = btn.dataset.val;
+      const arr = state.personal[key];
+      const i = arr.indexOf(v);
+      if (i >= 0) arr.splice(i, 1); else arr.push(v);
+      paint();
+      scheduleRender(); saveState();
+    });
+  }
 }
 
 /* ---------- Фото ---------- */
@@ -364,6 +405,24 @@ function contactItems(d) {
   return items;
 }
 
+function hhItems(d) {
+  const p = d.p || {};
+  const items = [];
+  if (p.citizenship) items.push({ label: 'Гражданство', value: p.citizenship });
+  if (p.relocation) items.push({ label: 'Переезд', value: p.relocation });
+  if (Array.isArray(p.employment) && p.employment.length) items.push({ label: 'Занятость', value: p.employment.join(', ') });
+  if (Array.isArray(p.schedule) && p.schedule.length) items.push({ label: 'График', value: p.schedule.join(', ') });
+  return items;
+}
+function hhInline(d) {
+  const items = hhItems(d);
+  if (!items.length) return '';
+  return `<div class="rs-hh">${items.map(i => `<span><b>${esc(i.label)}:</b> ${esc(i.value)}</span>`).join('')}</div>`;
+}
+function hhSide(d) {
+  return hhItems(d).map(i => `<div class="rs-side-contact"><b>${esc(i.label)}</b>${esc(i.value)}</div>`).join('');
+}
+
 /* --- Классический --- */
 function tplClassic(d) {
   const contacts = contactItems(d).map(c => `<span>${esc(c.value)}</span>`).join('');
@@ -425,6 +484,7 @@ function tplClassic(d) {
         <div class="rs-name">${esc(d.fio)}</div>
         <div class="rs-pos">${esc(d.p.position || 'Желаемая должность')}</div>
         <div class="rs-contacts">${contacts}</div>
+        ${hhInline(d)}
       </div>
       ${photo}
     </div>
@@ -485,6 +545,7 @@ function tplModern(d) {
     <aside class="rs-side">
       ${photo}
       ${contacts ? `<div class="rs-side-title">Контакты</div>${contacts}` : ''}
+      ${hhSide(d)}
       ${d.skills.length ? `<div class="rs-side-title">Навыки</div><div class="rs-chips">${d.skills.map(s => `<span class="rs-chip">${esc(s)}</span>`).join('')}</div>` : ''}
       ${d.langs.length ? `<div class="rs-side-title">Языки</div><div class="rs-langs">${d.langs.map(l => `<span><b>${esc(l.lang)}</b>${l.level ? ' — ' + esc(l.level) : ''}</span>`).join('')}</div>` : ''}
     </aside>
@@ -555,6 +616,7 @@ function tplMinimal(d) {
       <div class="rs-name">${esc(d.fio)}</div>
       <div class="rs-pos">${esc(d.p.position || 'Желаемая должность')}</div>
       <div class="rs-contacts">${contacts}</div>
+      ${hhInline(d)}
     </div>
     ${aboutHtml}${expHtml}${eduHtml}${skillsHtml}${langsHtml}${extraHtml}
   </div>`;
@@ -772,7 +834,7 @@ const UI_THEME_VARS = ['--g900','--g800','--g700','--g600','--g500','--g400','--
   '--ink','--muted','--line','--ui-ink2','--ui-muted2','--ui-line2','--ui-line3','--ui-line4',
   '--ui-soft','--ui-soft2','--ui-soft3','--ui-soft4','--ui-panel','--ui-panel2','--ui-panel3',
   '--ui-canvas','--ui-field','--ui-field2','--ui-ring','--ui-tint',
-  '--ui-a12','--ui-a16','--ui-a55','--ui-a25','--ui-a28','--ui-a30','--ui-a38','--ui-edge'];
+  '--ui-a06','--ui-a12','--ui-a16','--ui-a45','--ui-a55','--ui-a25','--ui-a28','--ui-a30','--ui-a38','--ui-edge'];
 
 function mixHex(a, b, t) {
   const A = hexToRgb(a), B = hexToRgb(b);
@@ -822,6 +884,7 @@ function uiThemeVars(hex) {
   v['--ui-field2'] = mixHex(v['--g50'], '#FFFFFF', .60);
   v['--ui-ring']   = rgbaHex(v['--g400'], .15);
   v['--ui-tint']   = rgbaHex(v['--g900'], .06);
+  v['--ui-a06']    = rgbaHex(v['--g900'], .06);
   v['--ui-a12']    = rgbaHex(v['--g900'], .12);
   v['--ui-a16']    = rgbaHex(v['--g900'], .16);
   v['--ui-a55']    = rgbaHex(v['--g900'], .55);
@@ -829,6 +892,7 @@ function uiThemeVars(hex) {
   v['--ui-a28']    = rgbaHex(v['--g600'], .28);
   v['--ui-a30']    = rgbaHex(v['--g600'], .30);
   v['--ui-a38']    = rgbaHex(v['--g600'], .38);
+  v['--ui-a45']    = rgbaHex(v['--g600'], .45);
   v['--ui-edge']   = rgbaHex(v['--g500'], .45);
   return v;
 }
@@ -1050,6 +1114,7 @@ function bindPayment() {
 document.addEventListener('DOMContentLoaded', () => {
   loadState();
   bindPersonalFields();
+  bindHhFields();
   bindPhoto();
   renderExperience();
   renderEducation();
