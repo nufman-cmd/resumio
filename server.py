@@ -203,7 +203,9 @@ class RateLimiter:
         now = time.monotonic()
         with self.lock:
             if len(self.hits) > 20000:
-                self.hits.clear()
+                dead = [k for k, v in self.hits.items() if not v or now - v[-1] > self.window]
+                for k in dead:
+                    self.hits.pop(k, None)
             dq = self.hits.setdefault(key, deque())
             while dq and now - dq[0] > self.window:
                 dq.popleft()
@@ -239,6 +241,9 @@ FLIGHT_GUARD = threading.Lock()
 
 def flight_lock(key: str) -> threading.Lock:
     with FLIGHT_GUARD:
+        if len(FLIGHT) > 512:
+            for k in [k for k, lk in FLIGHT.items() if not lk.locked()][:256]:
+                FLIGHT.pop(k, None)
         lock = FLIGHT.get(key)
         if lock is None:
             lock = threading.Lock()

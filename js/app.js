@@ -776,8 +776,9 @@ function resumeToText() {
   const d = buildData();
   /* buildData подставляет «Ваше имя» для предпросмотра — в тексте заглушке не место */
   const fioReal = d.fio === 'Ваше имя' ? '' : d.fio;
+  const contacts = contactItems(d).concat(hhItems(d));
   const nothing = !fioReal && !d.p.position && !d.exp.length && !d.edu.length &&
-    !d.skills.length && !d.about && !d.extra && !d.langs.length;
+    !d.skills.length && !d.about && !d.extra && !d.langs.length && !contacts.length;
   if (nothing) return '';
   const L = [];
   const add = (...xs) => xs.forEach(x => { if (x !== '' && x != null) L.push(x); });
@@ -850,21 +851,28 @@ async function copyText(text) {
 
 function bindCopyButton() {
   const run = async (btn, label) => {
-    let text = '';
-    try { text = resumeToText(); } catch (err) { console.warn('copy text', err); }
-    if (!text || text.replace(/\s/g, '').length < 3) {
-      toast('Сначала заполните имя и должность — тогда текст будет что копировать');
-      return;
-    }
-    let ok = false;
-    try { ok = await copyText(text); } catch (err) { ok = false; }
-    if (ok) {
-      btn.classList.add('is-done');
-      btn.textContent = 'Скопировано';
-      setTimeout(() => { btn.classList.remove('is-done'); btn.textContent = label; }, 2200);
-      toast('Текст резюме в буфере — вставьте в hh.ru, Word или письмо');
-    } else {
-      toast('Браузер не дал доступ к буферу обмена — попробуйте ещё раз', true);
+    if (btn.dataset.busy === '1') return;
+    btn.dataset.busy = '1';
+    try {
+      let text = '';
+      try { text = resumeToText(); } catch (err) { console.warn('copy text', err); }
+      if (!text || text.replace(/\s/g, '').length < 3) {
+        toast('Сначала заполните имя и должность — тогда текст будет что копировать');
+        return;
+      }
+      let ok = false;
+      try { ok = await copyText(text); } catch (err) { ok = false; }
+      if (ok) {
+        btn.classList.add('is-done');
+        btn.textContent = 'Скопировано';
+        clearTimeout(btn._labelTimer);
+        btn._labelTimer = setTimeout(() => { btn.classList.remove('is-done'); btn.textContent = label; }, 2200);
+        toast('Текст резюме в буфере — вставьте в hh.ru, Word или письмо');
+      } else {
+        toast('Браузер не дал доступ к буферу обмена — попробуйте ещё раз', true);
+      }
+    } finally {
+      btn.dataset.busy = '';
     }
   };
   const btn = $('#copyResume');
@@ -1215,24 +1223,31 @@ async function generatePDF() {
 /* ---------- Оплата ---------- */
 function bindPayment() {
   const modal = $('#payModal');
-  const open = () => {
+  let lastFocused = null;
+  const open = (src) => {
     /* подсказки автодополнения не должны висеть поверх затемнения */
     document.querySelectorAll('.ac-pop').forEach(el => { el.hidden = true; el.innerHTML = ''; el.style.display = ''; });
     document.querySelectorAll('.hint-pop').forEach(el => el.remove());
-    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    lastFocused = src || document.activeElement;
+    if (lastFocused && lastFocused.blur) lastFocused.blur();
     modal.classList.add('show');
   };
-  const close = () => modal.classList.remove('show');
+  const close = () => {
+    modal.classList.remove('show');
+    if (lastFocused && lastFocused.focus) lastFocused.focus();
+    lastFocused = null;
+  };
 
-  const startDownload = () => {
+  const startDownload = (e) => {
     if (hasAccess()) { generatePDF(); return; }
-    open();
+    open(e && e.currentTarget);
   };
   $('#downloadBtn').addEventListener('click', startDownload);
   $('#downloadBtn2').addEventListener('click', startDownload);
   $('#modalClose').addEventListener('click', close);
   $('#payLater').addEventListener('click', close);
   modal.addEventListener('click', e => { if (e.target === modal) close(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && modal.classList.contains('show')) close(); });
 
   const consent = $('#pdConsent');
   const payBtn = $('#payBtn');
