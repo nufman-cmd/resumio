@@ -19,20 +19,8 @@
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  /* Список подсказок живёт в <datalist> — это нативный блок браузера:
-     он сам рисует выпадашку и стрелки клавиатуры. */
-  function listFor(input) {
-    var id = input.getAttribute('data-hh-list');
-    if (id) return document.getElementById(id);
-    id = 'hh-list-' + Math.random().toString(36).slice(2, 9);
-    var dl = document.createElement('datalist');
-    dl.id = id;
-    document.body.appendChild(dl);
-    input.setAttribute('data-hh-list', id);
-    input.setAttribute('list', id);
-    return dl;
-  }
-
+  /* Свой выпадающий список: <datalist> в Chrome не открывается, если
+    options пришли асинхронно уже после ввода — поэтому рисуем сами. */
   function bind(input, endpoint) {
     if (!input || bound.has(input)) return;
     bound.add(input);
@@ -40,29 +28,90 @@
     input.setAttribute('spellcheck', 'true');
     if (!input.getAttribute('lang')) input.setAttribute('lang', 'ru');
     if (!HH_ON) return;
+    if (input.id === 'skillInput') return; /* у навыков своя панель подсказок */
 
-    var dl = listFor(input);
-    var timer = null, last = '';
+    var pop = document.createElement('div');
+    pop.className = 'ac-pop';
+    pop.hidden = true;
+    pop.__input = input;
+    if (input.id) pop.setAttribute('data-ac-for', input.id);
+    document.body.appendChild(pop);
+
+    var items = [], idx = -1, timer = null, last = '', seq = 0, skip = false;
+
+    function place() {
+      var r = input.getBoundingClientRect();
+      pop.style.left = Math.round(r.left) + 'px';
+      pop.style.top = Math.round(r.bottom + 4) + 'px';
+      pop.style.width = Math.round(r.width) + 'px';
+    }
+    function close() {
+      pop.hidden = true;
+      pop.innerHTML = '';
+      items = [];
+      idx = -1;
+    }
+    function paint() {
+      pop.innerHTML = items.map(function (t, i) {
+        return '<div class="ac-item' + (i === idx ? ' ac-on' : '') + '" data-i="' + i + '">' + esc(t) + '</div>';
+      }).join('');
+      if (!items.length) { close(); return; }
+      place();
+      pop.hidden = false;
+    }
+    function pick(i) {
+      if (i < 0 || i >= items.length) return;
+      input.value = items[i];
+      last = items[i];
+      skip = true;
+      close();
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
 
     input.addEventListener('input', function () {
+      if (skip) { skip = false; return; } /* выбор из списка — новый поиск не нужен */
       var q = input.value.trim();
-      if (q.length < 2) { dl.innerHTML = ''; last = ''; return; }
+      if (q.length < 2) { close(); last = ''; return; }
       clearTimeout(timer);
       timer = setTimeout(function () {
         if (q === last) return;
         last = q;
+        var my = ++seq;
         fetch(API + endpoint + '?text=' + encodeURIComponent(q))
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (data) {
-            if (!data || input.value.trim() !== q) return;
-            var items = (data.items || []).slice(0, 8);
-            dl.innerHTML = items.map(function (it) {
-              return '<option value="' + esc(it.text) + '"></option>';
-            }).join('');
+            if (my !== seq || input.value.trim() !== q) return;
+            items = ((data && data.items) || []).slice(0, 8).map(function (it) { return it.text; });
+            idx = -1;
+            paint();
           })
           .catch(function () { /* нет сети — молча, поле работает как обычно */ });
-      }, 280);
+      }, 240);
     });
+
+    input.addEventListener('keydown', function (e) {
+      if (pop.hidden) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault(); idx = Math.min(items.length - 1, idx + 1); paint();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault(); idx = Math.max(-1, idx - 1); paint();
+      } else if (e.key === 'Enter') {
+        if (idx >= 0) { e.preventDefault(); pick(idx); }
+      } else if (e.key === 'Escape' || e.key === 'Tab') {
+        close();
+      }
+    });
+
+    pop.addEventListener('mousedown', function (e) {
+      e.preventDefault();
+      var t = e.target && e.target.closest ? e.target.closest('.ac-item') : null;
+      if (t) pick(Number(t.getAttribute('data-i')));
+    });
+
+    input.addEventListener('blur', function () { setTimeout(close, 120); });
+    window.addEventListener('scroll', function (e) { if (e.target !== pop) close(); }, true);
+    window.addEventListener('resize', close);
   }
 
   /* ---- правила: какое поле каким справочником дополнять ---- */
