@@ -562,7 +562,7 @@ const TEMPLATES = { classic: tplClassic, modern: tplModern, minimal: tplMinimal 
 
 let renderTimer = null;
 let resumeHTML = '';
-let shotTimer = null, shotBusy = false, shotAgain = false;
+let shotTimer = null, shotBusy = false, shotAgain = false, shotStarted = 0;
 
 function scheduleRender() {
   clearTimeout(renderTimer);
@@ -586,12 +586,14 @@ function renderPreview() {
   if (!paper.querySelector('img.rs-shot')) {
     paper.innerHTML = '<div class="paper-loading">Готовим предпросмотр…</div>';
   }
+  /* видно, что изменения подхватились и картинка перерисовывается */
+  paper.classList.add('is-stale');
   scheduleShot();
 }
 
 function scheduleShot() {
   clearTimeout(shotTimer);
-  shotTimer = setTimeout(renderShot, 420);
+  shotTimer = setTimeout(renderShot, 200);
 }
 
 async function shotWith(scale, useCORS, node) {
@@ -617,9 +619,12 @@ function setShot(canvas) {
 }
 
 async function renderShot() {
-  if (shotBusy) { shotAgain = true; return; }
+  /* страховка: если прошлый рендер завис, не блокируем предпросмотр навсегда */
+  if (shotBusy && Date.now() - shotStarted < 12000) { shotAgain = true; return; }
+
   if (!window.html2pdf || !resumeHTML) return;
   shotBusy = true;
+  shotStarted = Date.now();
   const paper = $('#paper');
   const scroller = $('#previewScroll');
   const scrollTop = scroller.scrollTop;
@@ -638,10 +643,12 @@ async function renderShot() {
       canvas = await shotWith(1, false, node);
     }
     setShot(canvas);
+    paper.classList.remove('is-stale');
     scroller.scrollTop = scrollTop;
   } catch (err) {
     console.error('shot', err);
     // Никакого текста резюме в DOM: только сообщение.
+    paper.classList.remove('is-stale');
     paper.innerHTML = '<div class="paper-fail">Не удалось построить предпросмотр в этом браузере.<br>' +
       'Скачайте PDF — резюме соберётся при экспорте.</div>';
   } finally {

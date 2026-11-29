@@ -374,3 +374,48 @@ body.builder{background:#EDF3EF;overflow:hidden}
   .print-guard h2{margin:0 0 4mm;font-size:20pt}
   .print-guard p{margin:0;font-size:12pt;line-height:1.5;color:#4A635A}
 }
+
+/* ---------- Панель подсказок: выбор и подтверждение ---------- */
+.hint-actions{
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px;
+  margin-top:10px;padding-top:10px;border-top:1px solid #E4F0EA;
+}
+.hint-chosen{
+  flex:1 1 100%;min-width:0;
+  font:600 12px/1.35 'Manrope',system-ui,sans-serif;color:#146C4B;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.hint-apply,.hint-cancel{
+  font:700 13px/1 'Manrope',system-ui,sans-serif;border-radius:10px;cursor:pointer;
+  padding:10px 14px;transition:filter .15s,transform .1s;
+}
+.hint-apply{
+  color:#fff;border:1px solid var(--g600,#1B8A5A);
+  background:linear-gradient(180deg,var(--g500,#22A06B),var(--g600,#1B8A5A));
+  box-shadow:0 2px 8px rgba(27,138,90,.28),inset 0 1px 0 rgba(255,255,255,.18);
+}
+.hint-apply:hover:not(:disabled){filter:brightness(1.06)}
+.hint-apply:active:not(:disabled){transform:translateY(1px)}
+.hint-apply:disabled{
+  color:#93A69E;background:#EAF1ED;border-color:#D8E5DE;box-shadow:none;cursor:default;
+}
+.hint-cancel{
+  color:#3C5A50;background:#fff;border:1px solid #D8E5DE;
+}
+.hint-cancel:hover{background:#F4FAF7}
+.hint-chip.is-picked{
+  background:var(--g600,#1B8A5A);border-color:var(--g600,#1B8A5A);color:#fff;
+  box-shadow:0 2px 8px rgba(27,138,90,.25);
+}
+.hint-chip.is-picked:hover{background:var(--g600,#1B8A5A);color:#fff}
+
+/* пока перерисовывается предпросмотр */
+.paper.is-stale,#paper.is-stale{position:relative}
+.paper.is-stale::after,#paper.is-stale::after{
+  content:'Обновляю предпросмотр…';
+  position:absolute;left:0;right:0;top:0;bottom:0;
+  display:flex;align-items:flex-start;justify-content:center;padding-top:18px;
+  background:rgba(255,255,255,.6);
+  font:700 13px/1.3 'Manrope',system-ui,sans-serif;color:#146C4B;letter-spacing:.2px;
+  pointer-events:none;
+}

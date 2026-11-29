@@ -108,6 +108,20 @@
     activeBtn = null;
   }
 
+  function markPicked(chip, txt) {
+    if (!panel) return;
+    var chips = panel.querySelectorAll('.hint-chip.is-picked');
+    for (var i = 0; i < chips.length; i++) chips[i].classList.remove('is-picked');
+    chip.classList.add('is-picked');
+    var note = panel.querySelector('.hint-chosen');
+    var btn = panel.querySelector('.hint-apply');
+    if (note) {
+      var short = txt.length > 56 ? txt.slice(0, 56).replace(/[\s,;:.]+$/, '') + '…' : txt;
+      note.textContent = 'Выбрано: ' + short;
+    }
+    if (btn) { btn.disabled = false; btn.focus(); }
+  }
+
   function buildPanel(kind) {
     var key = detectSphere();
     var box = document.createElement('div');
@@ -163,6 +177,8 @@
       return false;
     }
 
+    var applyBtn = null, doneNote = null;
+
     function makeChip(txt) {
       var chip = document.createElement('button');
       chip.type = 'button';
@@ -174,6 +190,7 @@
         if (kind === 'skills') {
           addSkill(txt);
           chip.classList.add('is-added');
+          markPicked(chip, txt);
           return;
         }
         if (kind === 'positions') {
@@ -184,6 +201,7 @@
             inp.dispatchEvent(new Event('input', { bubbles: true }));
             inp.focus();
           }
+          markPicked(chip, txt);
           return;
         }
         var ta = activeBtn && activeBtn.__target;
@@ -192,6 +210,7 @@
           ta = document.querySelector('[data-exp="duties"]');
         }
         if (ta) pushText(ta, txt);
+        markPicked(chip, txt);
       });
       return chip;
     }
@@ -286,6 +305,38 @@
     renderList(localItems);
 
     box.appendChild(list);
+
+    /* низ панели: что выбрано + кнопка, которая фиксирует и закрывает */
+    var actions = document.createElement('div');
+    actions.className = 'hint-actions';
+
+    doneNote = document.createElement('div');
+    doneNote.className = 'hint-chosen';
+    doneNote.textContent = kind === 'skills' ? 'Навыки добавляются по клику' : 'Кликните вариант — он сразу попадёт в поле';
+
+    applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.className = 'hint-apply';
+    applyBtn.textContent = kind === 'skills' ? 'Готово' : 'Вставить и закрыть';
+    applyBtn.disabled = true;
+    applyBtn.addEventListener('click', function () {
+      var t = (activeBtn && activeBtn.__target) || document.querySelector('#skillInput');
+      closePanel();
+      if (t && t.focus) setTimeout(function () {
+        try { t.focus({ preventScroll: true }); } catch (e) { t.focus(); }
+      }, 30);
+    });
+
+    var cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'hint-cancel';
+    cancelBtn.textContent = 'Отмена';
+    cancelBtn.addEventListener('click', closePanel);
+
+    actions.appendChild(doneNote);
+    actions.appendChild(applyBtn);
+    actions.appendChild(cancelBtn);
+    box.appendChild(actions);
 
     box.querySelector('.hint-close').addEventListener('click', closePanel);
     return box;
