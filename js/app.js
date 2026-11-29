@@ -395,6 +395,7 @@ function applyCrop() {
   };
 
   renderPhotoPreview();
+  updateCropperBtnVisibility();
   scheduleRender();
   saveState();
 }
