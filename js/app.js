@@ -20,7 +20,7 @@ const ACCESS_TTL  = 24 * 60 * 60 * 1000; // 24 часа
 /* ---------- Состояние ---------- */
 function emptyState() {
   return {
-    personal: { lastName:'', firstName:'', middleName:'', position:'', birthDate:'', city:'', phone:'', email:'', photo:'',
+    personal: { lastName:'', firstName:'', middleName:'', position:'', birthDate:'', city:'', phone:'', email:'', photo:'', photoSrc:'', photoCrop:null,
                 citizenship:'', relocation:'', employment:[], schedule:[] },
     about: '',
     experience: [{ company:'', position:'', start:'', end:'', current:false, duties:'' }],
@@ -165,41 +165,400 @@ function bindHhFields() {
 }
 
 /* ---------- Фото ---------- */
+let cropperState = {
+  img: null,           // HTMLImageElement оригинала (до 1600px)
+  zoom: 1,             // 1..3
+  ox: 0, oy: 0,        // смещение в пикселях оригинала
+  prevZoom: 1,         // для отмены
+  prevOx: 0, prevOy: 0,
+  prevPhoto: '',       // предыдущий photo dataURL
+  prevPhotoCrop: null, // предыдущий photoCrop
+  hasPhotoSrc: false,  // есть ли photoSrc для повторного кадрирования
+  dragStart: null,     // {x, y, ox, oy} для drag
+  pinchStart: null     // {dist, zoom} для pinch
+};
+
 function bindPhoto() {
-  $('#photoInput').addEventListener('change', e => {
+  const photoInput = $('#photoInput');
+  const photoPreview = $('#photoPreview');
+  const photoCropBtn = $('#photoCropBtn');
+  const photoRemove = $('#photoRemove');
+
+  photoInput.addEventListener('change', async e => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = ev => resizeImage(ev.target.result, 420, dataUrl => {
-      state.personal.photo = dataUrl;
-      renderPhotoPreview();
-      scheduleRender(); saveState();
-    });
-    reader.readAsDataURL(file);
+    if (!file.type.startsWith('image/')) {
+      toast('Не удалось открыть фото, попробуйте JPG или PNG', true);
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      toast('Файл слишком большой (макс. 20 МБ)', true);
+      return;
+    }
+
+    // Сохраняем текущее фото для возможной отмены
+    cropperState.prevPhoto = state.personal.photo || '';
+    cropperState.prevPhotoCrop = state.personal.photoCrop ? { ...state.personal.photoCrop } : null;
+
+    try {
+      // Читаем с EXIF-ориентацией
+      let bitmap;
+      if (typeof createImageBitmap === 'function') {
+        try {
+          bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        } catch {
+          bitmap = await readFileAsBitmap(file);
+        }
+      } else {
+        bitmap = await readFileAsBitmap(file);
+      }
+
+      // Сжимаем до макс. 1600px по длинной стороне
+      const MAX_SIDE = 1600;
+      let { width: w, height: h } = bitmap;
+      const k = Math.min(1, MAX_SIDE / Math.max(w, h));
+      w = Math.round(w * k);
+      h = Math.round(h * k);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      bitmap.close();
+
+      const origDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+
+      // Сохраняем оригинал в состояние для повторного кадрирования
+      state.personal.photoSrc = origDataUrl;
+      cropperState.hasPhotoSrc = true;
+
+      // Открываем кроппер
+      openCropper(origDataUrl);
+    } catch (err) {
+      console.error(err);
+      toast('Не удалось открыть фото, попробуйте JPG или PNG', true);
+    }
   });
-  $('#photoRemove').addEventListener('click', () => {
+
+  photoRemove.addEventListener('click', () => {
     state.personal.photo = '';
+    state.personal.photoSrc = '';
+    state.personal.photoCrop = null;
+    cropperState.hasPhotoSrc = false;
     renderPhotoPreview();
+    updateCropperBtnVisibility();
     scheduleRender(); saveState();
   });
+
+  photoPreview.addEventListener('click', () => {
+    if (state.personal.photoSrc) openCropper(state.personal.photoSrc);
+  });
+
+  photoCropBtn.addEventListener('click', () => {
+    if (state.personal.photoSrc) {
+      openCropper(state.personal.photoSrc);
+    } else {
+      toast('Загрузите фото заново, чтобы изменить кадр');
+    }
+  });
+
+  updateCropperBtnVisibility();
   renderPhotoPreview();
 }
+
+function updateCropperBtnVisibility() {
+  const photoCropBtn = $('#photoCropBtn');
+  photoCropBtn.hidden = !state.personal.photoSrc;
+}
+
+function readFileAsBitmap(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = ev => {
+      const img = new Image();
+      img.onload = () => {
+        // createImageBitmap из Image не учитывает EXIF, но это фолбэк
+        createImageBitmap(img).then(resolve).catch(reject);
+      };
+      img.onerror = reject;
+      img.src = ev.target.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function openCropper(src) {
+  cropperState.img = new Image();
+  cropperState.img.onload = () => {
+    // Начальный зум: cover — фото заполняет рамку 5:6
+    cropperState.zoom = coverZoom();
+
+    // Центрирование
+    cropperState.ox = (cropperState.img.width - 720 * cropperState.zoom) / 2;
+    cropperState.oy = (cropperState.img.height - 864 * cropperState.zoom) / 2;
+    clampOffsets();
+
+    // Сохраняем для отмены
+    cropperState.prevZoom = cropperState.zoom;
+    cropperState.prevOx = cropperState.ox;
+    cropperState.prevOy = cropperState.oy;
+
+    // Заполняем слайдер
+    $('#cropperZoom').value = 100;
+    drawCropper();
+
+    $('#photoCropModal').classList.add('show');
+  };
+  cropperState.img.onerror = (e) => {
+    console.error('Cropper image load error:', e);
+    toast('Не удалось загрузить фото для кадрирования', true);
+  };
+  cropperState.img.src = src;
+}
+
+function coverZoom() {
+  if (!cropperState.img) return 1;
+  // область кропа 720x864 должна целиком помещаться в исходник
+  return Math.min(cropperState.img.width / 720, cropperState.img.height / 864);
+}
+
+function maxZoom() {
+  return coverZoom() * 3;
+}
+
+function clampZoom(z) {
+  return Math.max(coverZoom(), Math.min(maxZoom(), z));
+}
+
+function clampOffsets() {
+  // cover: фото всегда заполняет рамку, пустых полей нет
+  const maxOx = Math.max(0, cropperState.img.width - 720 * cropperState.zoom);
+  const maxOy = Math.max(0, cropperState.img.height - 864 * cropperState.zoom);
+  cropperState.ox = Math.max(0, Math.min(cropperState.ox, maxOx));
+  cropperState.oy = Math.max(0, Math.min(cropperState.oy, maxOy));
+}
+
+function drawCropper() {
+  const canvas = $('#cropperCanvas');
+  const wrap = canvas.parentElement;
+  const dpr = window.devicePixelRatio || 1;
+  const rect = wrap.getBoundingClientRect();
+  const w = Math.floor(rect.width);
+  const h = Math.floor(rect.height);
+  if (w === 0 || h === 0) {
+    setTimeout(drawCropper, 50);
+    return;
+  }
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  if (!cropperState.img) return;
+
+  // Рисуем фото с учетом zoom и offset
+  // Выходная рамка 5:6, canvas по CSS aspect-ratio 5/6
+  const srcX = cropperState.ox;
+  const srcY = cropperState.oy;
+  const srcW = 720 * cropperState.zoom;
+  const srcH = 864 * cropperState.zoom;
+
+  ctx.drawImage(cropperState.img, srcX, srcY, srcW, srcH, 0, 0, w, h);
+}
+
+function applyCrop() {
+  if (!cropperState.img) return;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = 720;
+  outCanvas.height = 864;
+  const ctx = outCanvas.getContext('2d');
+
+  const srcX = cropperState.ox;
+  const srcY = cropperState.oy;
+  const srcW = 720 * cropperState.zoom;
+  const srcH = 864 * cropperState.zoom;
+
+  ctx.drawImage(cropperState.img, srcX, srcY, srcW, srcH, 0, 0, 720, 864);
+
+  const dataUrl = outCanvas.toDataURL('image/jpeg', 0.9);
+  state.personal.photo = dataUrl;
+  state.personal.photoCrop = {
+    zoom: cropperState.zoom,
+    ox: cropperState.ox,
+    oy: cropperState.oy
+  };
+
+  renderPhotoPreview();
+  scheduleRender();
+  saveState();
+}
+
+function cancelCropper() {
+  // Восстанавливаем прежние значения
+  state.personal.photo = cropperState.prevPhoto;
+  state.personal.photoCrop = cropperState.prevPhotoCrop;
+  cropperState.hasPhotoSrc = !!state.personal.photoSrc;
+  renderPhotoPreview();
+  updateCropperBtnVisibility();
+  scheduleRender();
+  saveState();
+  closeCropper();
+}
+
+function resetCropper() {
+  // Сброс к начальному центрированному cover
+  cropperState.zoom = coverZoom();
+  cropperState.ox = (cropperState.img.width - 720 * cropperState.zoom) / 2;
+  cropperState.oy = (cropperState.img.height - 864 * cropperState.zoom) / 2;
+  clampOffsets();
+  $('#cropperZoom').value = 100;
+  drawCropper();
+}
+
+function closeCropper() {
+  $('#photoCropModal').classList.remove('show');
+  cropperState.img = null;
+}
+
+function setupCropperEvents() {
+  const canvas = $('#cropperCanvas');
+  const zoomInput = $('#cropperZoom');
+  const modal = $('#photoCropModal');
+
+  // Zoom slider
+  zoomInput.addEventListener('input', () => {
+    cropperState.zoom = clampZoom(coverZoom() * zoomInput.value / 100);
+    clampOffsets();
+    drawCropper();
+  });
+
+  // Wheel zoom
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    const factor = e.deltaY > 0 ? 1 / 1.06 : 1.06;
+    cropperState.zoom = clampZoom(cropperState.zoom * factor);
+    clampOffsets();
+    zoomInput.value = Math.round(cropperState.zoom / coverZoom() * 100);
+    drawCropper();
+  }, { passive: false });
+
+  // Mouse drag
+  canvas.addEventListener('mousedown', e => {
+    cropperState.dragStart = {
+      x: e.clientX,
+      y: e.clientY,
+      ox: cropperState.ox,
+      oy: cropperState.oy
+    };
+    e.preventDefault();
+  });
+
+  window.addEventListener('mousemove', e => {
+    if (!cropperState.dragStart) return;
+    const dx = (e.clientX - cropperState.dragStart.x) * cropperState.zoom;
+    const dy = (e.clientY - cropperState.dragStart.y) * cropperState.zoom;
+    cropperState.ox = cropperState.dragStart.ox - dx;
+    cropperState.oy = cropperState.dragStart.oy - dy;
+    clampOffsets();
+    drawCropper();
+  });
+
+  window.addEventListener('mouseup', () => {
+    cropperState.dragStart = null;
+  });
+
+  // Touch drag + pinch
+  canvas.addEventListener('touchstart', e => {
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      cropperState.dragStart = {
+        x: t.clientX,
+        y: t.clientY,
+        ox: cropperState.ox,
+        oy: cropperState.oy
+      };
+    } else if (e.touches.length === 2) {
+      const t1 = e.touches[0];
+      const t2 = e.touches[1];
+      const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+      cropperState.pinchStart = { dist, zoom: cropperState.zoom };
+    }
+    e.preventDefault();
+  }, { passive: false });
+
+  canvas.addEventListener('touchmove', e => {
+    if (e.touches.length === 1 && cropperState.dragStart) {
+      const t = e.touches[0];
+      const dx = (t.clientX - cropperState.dragStart.x) * cropperState.zoom;
+      const dy = (t.clientY - cropperState.dragStart.y) * cropperState.zoom;
+      cropperState.ox = cropperState.dragStart.ox - dx;
+      cropperState.oy = cropperState.dragStart.oy - dy;
+      clampOffsets();
+      drawCropper();
+    } else if (e.touches.length === 2 && cropperState.pinchStart) {
+      const t1 = e.touches[0];
+      const t2 = e.touches[1];
+      const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+      const scale = dist / cropperState.pinchStart.dist;
+      cropperState.zoom = clampZoom(cropperState.pinchStart.zoom * scale);
+      clampOffsets();
+      zoomInput.value = Math.round(cropperState.zoom / coverZoom() * 100);
+      drawCropper();
+    }
+    e.preventDefault();
+  }, { passive: false });
+
+  canvas.addEventListener('touchend', () => {
+    cropperState.dragStart = null;
+    cropperState.pinchStart = null;
+  });
+
+  // Buttons
+  $('#cropperReset').addEventListener('click', resetCropper);
+  $('#cropperCancel').addEventListener('click', cancelCropper);
+  $('#cropperDone').addEventListener('click', () => {
+    applyCrop();
+    closeCropper();
+  });
+  $('#photoCropClose').addEventListener('click', cancelCropper);
+
+  // Keyboard
+  document.addEventListener('keydown', e => {
+    if (!modal.classList.contains('show')) return;
+    if (e.key === 'Escape') {
+      cancelCropper();
+    } else if (e.key === '+' || e.key === '=') {
+      cropperState.zoom = clampZoom(cropperState.zoom * 1.1);
+      clampOffsets();
+      zoomInput.value = Math.round(cropperState.zoom / coverZoom() * 100);
+      drawCropper();
+    } else if (e.key === '-') {
+      cropperState.zoom = clampZoom(cropperState.zoom / 1.1);
+      clampOffsets();
+      zoomInput.value = Math.round(cropperState.zoom / coverZoom() * 100);
+      drawCropper();
+    }
+  });
+
+  // Re-draw on resize
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    if (modal.classList.contains('show')) {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(drawCropper, 50);
+    }
+  });
+}
+
 function renderPhotoPreview() {
   const box = $('#photoPreview');
   box.innerHTML = state.personal.photo ? `<img src="${state.personal.photo}" alt="">` : 'Фото';
-}
-function resizeImage(src, maxSide, cb) {
-  const img = new Image();
-  img.onload = () => {
-    let { width: w, height: h } = img;
-    const k = Math.min(1, maxSide / Math.max(w, h));
-    w = Math.round(w * k); h = Math.round(h * k);
-    const canvas = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
-    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-    cb(canvas.toDataURL('image/jpeg', 0.9));
-  };
-  img.src = src;
 }
 
 /* ---------- Опыт работы ---------- */
@@ -1299,6 +1658,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindPayment();
   bindCopyGuard();
   bindCopyButton();
+  setupCropperEvents();
   renderPreview();
 
   $('#addExp').addEventListener('click', () => {
