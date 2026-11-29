@@ -259,16 +259,18 @@ body.builder{background:#EDF3EF;overflow:hidden}
 
 /* ---------- Подсказки (справочник формулировок) ---------- */
 .hint-btn{
-  display:inline-flex;align-items:center;gap:4px;
-  font-size:11.5px;font-weight:600;line-height:1;
-  padding:4px 9px;margin-left:8px;vertical-align:1px;
-  border:1px solid var(--g200,#B7E6CD);border-radius:999px;
-  background:var(--g50,#F2FAF6);color:var(--g700,#146C4B);
-  cursor:pointer;white-space:nowrap;font-family:inherit;
-  transition:background .15s,border-color .15s,color .15s;
+  display:inline-flex;align-items:center;gap:5px;
+  font-size:12px;font-weight:700;line-height:1;
+  padding:6px 11px;margin-left:8px;vertical-align:1px;
+  border:1px solid var(--g600,#1B8A5A);border-radius:999px;
+  background:linear-gradient(180deg,var(--g500,#22A06B),var(--g600,#1B8A5A));
+  color:#fff;cursor:pointer;white-space:nowrap;font-family:inherit;
+  box-shadow:0 2px 6px rgba(27,138,90,.30),inset 0 1px 0 rgba(255,255,255,.18);
+  transition:filter .15s,box-shadow .15s,transform .12s;
 }
-.hint-btn:hover{background:var(--g100,#DCF3E7);border-color:var(--g400,#3FBF86);color:var(--g800,#0F4F3A)}
-.hint-btn:active{transform:translateY(1px)}
+.hint-btn:hover{filter:brightness(1.08);color:#fff;box-shadow:0 4px 12px rgba(27,138,90,.38)}
+.hint-btn:active{transform:translateY(1px);box-shadow:0 1px 3px rgba(27,138,90,.30)}
+.hint-btn:focus-visible{outline:2px solid var(--g800,#0F4F3A);outline-offset:2px}
 .hint-btn-sep{margin-left:0;align-self:center;flex:0 0 auto}
 
 .hint-pop{

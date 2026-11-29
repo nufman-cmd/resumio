@@ -203,70 +203,87 @@
 
     var localItems = itemsFor(kind, key).map(fill);
 
-    /* поиск по подсказкам рынка труда — как в поле ключевых навыков */
-    var noteEl = null;
+    /* поиск внутри панели — работает для всех видов подсказок */
+    var SEARCH = {
+      positions:    { ph: 'Поиск должности — менеджер, бухгалтер…', ep: 'positions' },
+      skills:       { ph: 'Поиск навыка — Excel, 1С, Python…',     ep: 'skill_set' },
+      about:        { ph: 'Поиск среди готовых вариантов…',         ep: null },
+      duties:       { ph: 'Поиск среди готовых пунктов…',           ep: null },
+      courses:      { ph: 'Поиск курса или сертификата…',           ep: null },
+      achievements: { ph: 'Поиск достижения…',                      ep: null }
+    };
+    var conf = SEARCH[kind] || { ph: 'Поиск по подсказкам…', ep: null };
     var HH = window.RESUMIO_HH || {};
-    var hhOn = HH.enabled !== false;
+    var hhOn = HH.enabled !== false && !!conf.ep;
     var hhBase = String(HH.base || '/api/suggest').replace(/\/+$/, '');
-    if (kind === 'skills' && hhOn) {
-      var search = document.createElement('input');
-      search.type = 'search';
-      search.className = 'hint-search';
-      search.placeholder = 'Поиск навыка — Excel, 1С, Python…';
-      search.setAttribute('autocomplete', 'off');
-      box.appendChild(search);
 
-      noteEl = document.createElement('div');
-      noteEl.className = 'hint-search-note';
-      box.appendChild(noteEl);
+    var search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'hint-search';
+    search.placeholder = conf.ph;
+    search.setAttribute('autocomplete', 'off');
+    box.insertBefore(search, row); /* поиск — сразу под заголовком, выше выбора сферы */
 
-      var timer = null, seq = 0;
-      search.addEventListener('input', function () {
-        var q = search.value.trim();
-        clearTimeout(timer);
-        if (q.length < 2) {
-          seq++;
-          noteEl.textContent = '';
-          renderList(localItems, '');
-          return;
-        }
-        timer = setTimeout(function () {
-          var my = ++seq;
-          noteEl.textContent = 'Ищу подсказки…';
-          fetch(hhBase + '/skill_set?text=' + encodeURIComponent(q))
-            .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (d) {
-              if (my !== seq) return;
-              if (!d) {
-                noteEl.textContent = 'Подсказки не ответили — ниже частые навыки сферы.';
-                renderList(localItems, '');
-                return;
-              }
-              var hhItems = (d.items || []).map(function (i) { return i.text; });
-              var ql = q.toLowerCase();
-              var own = localItems.filter(function (t) { return String(t).toLowerCase().indexOf(ql) !== -1; });
-              var items = uniq(hhItems.concat(own)).slice(0, 24);
-              if (!items.length) {
-                noteEl.textContent = 'Ничего не нашлось. Впишите свой вариант в поле навыков.';
-                list.innerHTML = '';
-                return;
-              }
-              noteEl.textContent = hhItems.length
-                ? 'Найдено в подсказках: ' + hhItems.length + (own.length ? ' + свои варианты сферы' : '')
-                : 'Найдено в справочнике сферы: ' + own.length;
-              renderList(items, '');
-            })
-            .catch(function () {
-              if (my !== seq) return;
-              noteEl.textContent = 'Подсказки не ответили — ниже частые навыки сферы.';
-              renderList(localItems, '');
-            });
-        }, 250);
+    var noteEl = document.createElement('div');
+    noteEl.className = 'hint-search-note';
+    box.insertBefore(noteEl, row);
+
+    function localMatches(q) {
+      var ql = q.toLowerCase();
+      return localItems.filter(function (t) {
+        return String(t).toLowerCase().indexOf(ql) !== -1;
       });
     }
 
-    localItems.forEach(function (t) { list.appendChild(makeChip(t)); });
-    if (noteEl) noteEl.textContent = '';
+    function showLocal(q) {
+      if (!q) { renderList(localItems); noteEl.textContent = ''; return; }
+      var own = localMatches(q);
+      renderList(own);
+      noteEl.textContent = own.length
+        ? 'Найдено в справочнике: ' + own.length
+        : 'Ничего не нашлось — впишите свой вариант прямо в поле.';
+    }
+
+    var timer = null, seq = 0;
+    search.addEventListener('input', function () {
+      var q = search.value.trim();
+      clearTimeout(timer);
+      if (q.length < 2) { seq++; showLocal(q); return; }
+      if (!hhOn) { showLocal(q); return; } /* только справочник — фильтруем сразу */
+      timer = setTimeout(function () {
+        var my = ++seq;
+        noteEl.textContent = 'Ищу подсказки…';
+        fetch(hhBase + '/' + conf.ep + '?text=' + encodeURIComponent(q))
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            if (my !== seq) return;
+            var own = localMatches(q);
+            if (!d) {
+              noteEl.textContent = 'Подсказки не ответили — ниже варианты справочника.';
+              renderList(own.length ? own : localItems);
+              return;
+            }
+            var hhItems = (d.items || []).map(function (i) { return i.text; });
+            var items = uniq(hhItems.concat(own)).slice(0, 24);
+            if (!items.length) {
+              noteEl.textContent = 'Ничего не нашлось — впишите свой вариант прямо в поле.';
+              list.innerHTML = '';
+              return;
+            }
+            noteEl.textContent = hhItems.length
+              ? 'Найдено в подсказках: ' + hhItems.length + (own.length ? ' + варианты справочника' : '')
+              : 'Найдено в справочнике: ' + own.length;
+            renderList(items);
+          })
+          .catch(function () {
+            if (my !== seq) return;
+            noteEl.textContent = 'Подсказки не ответили — ниже варианты справочника.';
+            renderList(localItems);
+          });
+      }, 250);
+    });
+
+    renderList(localItems);
 
     box.appendChild(list);
 
@@ -303,6 +320,10 @@
     panel.style.zIndex = '60';
     document.body.appendChild(panel);
     place(btn);
+
+    /* сразу можно печатать: курсор в поле поиска */
+    var si = panel.querySelector('.hint-search');
+    if (si) setTimeout(function () { try { si.focus({ preventScroll: true }); } catch (e) { si.focus(); } }, 30);
   }
 
   function place(btn) {
