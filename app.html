@@ -3,12 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Конструктор резюме — Резюмио</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=5">
-<link rel="stylesheet" href="css/builder.css?v=17">
+<title>Конструктор резюме — заполните и скачайте PDF | Резюмио</title>
+<meta name="description" content="Онлайн-конструктор резюме с живым предпросмотром: три шаблона, подсказки, экспорт в PDF. Черновик хранится в вашем браузере.">
+<meta name="robots" content="noindex, follow">
+<link rel="canonical" href="https://resumio.ru/app.html">
+<meta name="theme-color" content="#22A06B">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="preload" href="assets/fonts/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/fonts.css?v=1">
+<link rel="stylesheet" href="css/style.css?v=7">
+<link rel="stylesheet" href="css/builder.css?v=19">
+<link rel="stylesheet" href="css/cookie.css?v=2">
 </head>
 <body class="builder">
 
@@ -236,7 +243,11 @@
       <span>✓ Без водяных знаков</span>
       <span>✓ Без списаний</span>
     </div>
-    <button class="btn btn-primary btn-lg btn-block" id="payBtn">Оплатить 99 ₽</button>
+    <label class="consent-line">
+      <input type="checkbox" id="pdConsent">
+      <span>Я даю <a href="consent.html" target="_blank" rel="noopener">согласие на обработку персональных данных</a> и принимаю <a href="privacy.html" target="_blank" rel="noopener">политику конфиденциальности</a></span>
+    </label>
+    <button class="btn btn-primary btn-lg btn-block" id="payBtn" disabled>Оплатить 99 ₽</button>
     <button class="btn btn-ghost btn-block" id="payLater" type="button">Вернуться к редактированию</button>
     <p class="modal-note" id="payNote">Тестовый режим: реальная оплата ещё не подключена — PDF скачается бесплатно.</p>
   </div>
@@ -249,7 +260,8 @@
 <script src="js/config.js?v=1"></script>
 <script src="js/hints.js?v=5"></script>
 <script src="js/autocomplete.js?v=9"></script>
-<script src="js/app.js?v=19"></script>
+<script src="js/app.js?v=20"></script>
 <script src="js/hints-ui.js?v=7"></script>
+<script src="js/cookie-banner.js?v=2"></script>
 </body>
 </html>

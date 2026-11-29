@@ -67,6 +67,7 @@ STATIC_TYPES = {
     ".pdf": "application/pdf",
     ".txt": "text/plain; charset=utf-8",
     ".md": "text/plain; charset=utf-8",
+    ".xml": "application/xml; charset=utf-8",
 }
 
 # отдаём только «веб»-файлы: исходники, заметки и БД наружу не торчат
@@ -83,6 +84,19 @@ DENY_DIRS = {"data", "logs", "docs", ".git", "__pycache__", "node_modules"}
 def log(msg: str) -> None:
     stamp = time.strftime("%H:%M:%S")
     print(f"{stamp} {msg}", flush=True)
+
+
+def mask_ip(ip: str) -> str:
+    """Сокращаем IP в логах: хвост адреса не нужен для диагностики,
+    а полный IP — персональные данные (152-ФЗ)."""
+    if not ip:
+        return "?"
+    if ":" in ip:  # IPv6: оставляем первые четыре группы
+        return ":".join(ip.split(":")[:4]) + ":…"
+    parts = ip.split(".")
+    if len(parts) == 4:
+        return ".".join(parts[:3]) + ".0/24"
+    return ip[:12]
 
 
 # ---------------------------------------------------------------------------
@@ -286,9 +300,16 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):  # noqa: A002 — глушим стандартный лог
         return
 
+    def send_security_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+
     def send_json(self, code: int, payload: dict, headers: dict | None = None) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
+        self.send_security_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -370,6 +391,7 @@ class Handler(BaseHTTPRequestHandler):
             body = fh.read()
 
         self.send_response(200)
+        self.send_security_headers()
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         if ext == ".html":
@@ -418,7 +440,7 @@ class Handler(BaseHTTPRequestHandler):
                 {"X-Cache": "hit"},
             )
             log(
-                f"[suggest] {ip} {endpoint} {text!r} 200 hit "
+                f"[suggest] {mask_ip(ip)} {endpoint} 200 hit "
                 f"{int((time.monotonic() - started) * 1000)}ms"
             )
             return
@@ -433,14 +455,14 @@ class Handler(BaseHTTPRequestHandler):
                     {"X-Cache": "hit"},
                 )
                 log(
-                    f"[suggest] {ip} {endpoint} {text!r} 200 hit(flight) "
+                    f"[suggest] {mask_ip(ip)} {endpoint} 200 hit(flight) "
                     f"{int((time.monotonic() - started) * 1000)}ms"
                 )
                 return
             try:
                 items = fetch_hh(endpoint, text)
             except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError) as exc:
-                log(f"[suggest] {ip} {endpoint} {text!r} 502 {type(exc).__name__}")
+                log(f"[suggest] {mask_ip(ip)} {endpoint} 502 {type(exc).__name__}")
                 self.send_json(502, {"error": "upstream unavailable"})
                 return
             CACHE.put(key, endpoint, text, items)
@@ -451,9 +473,34 @@ class Handler(BaseHTTPRequestHandler):
             {"X-Cache": "miss"},
         )
         log(
-            f"[suggest] {ip} {endpoint} {text!r} 200 miss {len(items)}items "
+            f"[suggest] {mask_ip(ip)} {endpoint} 200 miss {len(items)}items "
             f"{int((time.monotonic() - started) * 1000)}ms"
         )
+
+
+def cleanup_old_logs(root: str, days: int) -> None:
+    """Удаляет файлы журналов старше N дней.
+
+    152-ФЗ: срок хранения технических данных (в т.ч. сокращённых IP-адресов)
+    ограничен, поэтому журналы не должны копиться бесконечно.
+    """
+    logs_dir = os.path.join(root, "logs")
+    if not os.path.isdir(logs_dir) or days <= 0:
+        return
+    cutoff = time.time() - days * 86400
+    removed = 0
+    for name in os.listdir(logs_dir):
+        if not (name.endswith(".log") or ".log." in name):
+            continue
+        path = os.path.join(logs_dir, name)
+        try:
+            if os.path.isfile(path) and os.path.getmtime(path) < cutoff:
+                os.remove(path)
+                removed += 1
+        except OSError:
+            pass
+    if removed:
+        log(f"[logs] удалено старых журналов: {removed} (хранение {days} дн.)")
 
 
 def main() -> None:
@@ -471,6 +518,7 @@ def main() -> None:
     parser.add_argument("--rate-ip", type=int, default=int(os.environ.get("RESUMIO_RATE_IP", CFG.rate_ip)))
     parser.add_argument("--rate-global", type=int, default=int(os.environ.get("RESUMIO_RATE_GLOBAL", CFG.rate_global)))
     parser.add_argument("--trust-proxy", action="store_true", help="брать IP из X-Forwarded-For")
+    parser.add_argument("--log-retention-days", type=int, default=int(os.environ.get("RESUMIO_LOG_RETENTION_DAYS", "30")), help="срок хранения журналов, дней")
 
     args = parser.parse_args()
     CFG.host, CFG.port, CFG.root = args.host, args.port, args.root
@@ -479,6 +527,8 @@ def main() -> None:
     CFG.offline, CFG.hh_base = args.offline, args.hh_base
     CFG.rate_ip, CFG.rate_global = args.rate_ip, args.rate_global
     CFG.trust_proxy = args.trust_proxy
+
+    cleanup_old_logs(CFG.root, args.log_retention_days)
 
     CACHE = SuggestCache(CFG.db, int(CFG.ttl_days * 86400), CFG.max_entries)
     IP_LIMIT = RateLimiter(CFG.rate_ip)

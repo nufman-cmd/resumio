@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="UTF-8">
+<link rel="stylesheet" href="../css/fonts.css">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{width:1200px;height:630px;overflow:hidden;font-family:'Manrope',system-ui,sans-serif;
+       background:#0B3D2E;color:#fff;position:relative}
+  .glow{position:absolute;inset:0;background:radial-gradient(600px 420px at 78% 45%,rgba(34,160,107,.55),transparent 70%),
+        radial-gradient(500px 380px at 8% 100%,rgba(34,160,107,.28),transparent 70%)}
+  .wrap{position:relative;display:flex;height:100%;padding:66px 70px;gap:56px;align-items:center}
+  .left{flex:1.05}
+  .brand{display:flex;align-items:center;gap:14px;margin-bottom:34px}
+  .logo{width:52px;height:52px;border-radius:13px;background:#22A06B;display:grid;place-items:center;
+        font-weight:800;font-size:30px;color:#08301f}
+  .brand span{font-size:26px;font-weight:800;letter-spacing:.01em}
+  h1{font-size:60px;line-height:1.06;font-weight:800;letter-spacing:-.02em}
+  h1 em{font-style:normal;color:#5BD6A0}
+  .sub{margin-top:26px;font-size:25px;line-height:1.35;color:#CFE6DB;font-weight:500;max-width:520px}
+  .tags{display:flex;gap:10px;margin-top:34px;flex-wrap:wrap}
+  .tag{font-size:17px;font-weight:700;padding:9px 15px;border-radius:999px;
+       background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.16);color:#EAF7F1}
+  .tag.price{background:#22A06B;border-color:#22A06B;color:#06281a}
+  .right{flex:.95;display:flex;justify-content:center}
+  .sheet{width:390px;height:500px;background:#fff;border-radius:10px;padding:34px 32px;color:#16281F;
+         box-shadow:0 40px 90px rgba(0,0,0,.45);transform:rotate(2.4deg);position:relative}
+  .sheet .name{font-size:27px;font-weight:800;letter-spacing:-.01em}
+  .sheet .role{font-size:14px;font-weight:700;color:#22A06B;margin-top:6px;letter-spacing:.06em;text-transform:uppercase}
+  .sheet .rule{width:64px;height:4px;border-radius:2px;background:#22A06B;margin:14px 0 18px}
+  .sheet .contacts{font-size:11.5px;color:#5B6E66;line-height:1.7;margin-bottom:20px}
+  .sec{font-size:10.5px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#0B3D2E;margin:17px 0 8px}
+  .bar{height:7px;border-radius:4px;background:#E7EFEA;margin:7px 0}
+  .bar.w70{width:70%}.bar.w88{width:88%}.bar.w55{width:55%}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+  .chip{font-size:10.5px;font-weight:700;color:#1C6B4C;background:#E3F4EB;border-radius:5px;padding:5px 9px}
+</style></head>
+<body>
+<div class="glow"></div>
+<div class="wrap">
+  <div class="left">
+    <div class="brand"><div class="logo">Р</div><span>Резюмио</span></div>
+    <h1>Резюме, которое<br><em>не стыдно</em> отправить</h1>
+    <p class="sub">Конструктор с живым предпросмотром. Заполните форму — и скачайте аккуратный PDF за 10 минут.</p>
+    <div class="tags"><span class="tag price">99 ₽ разово</span><span class="tag">Без подписки</span><span class="tag">3 шаблона</span></div>
+  </div>
+  <div class="right">
+    <div class="sheet">
+      <div class="name">Анна Смирнова</div>
+      <div class="role">Продуктовый дизайнер</div>
+      <div class="rule"></div>
+      <div class="contacts">Санкт-Петербург · +7 921 123-45-67<br>anna@mail.ru · Гражданство: РФ</div>
+      <div class="sec">Опыт работы</div>
+      <div class="bar w88"></div><div class="bar"></div><div class="bar w70"></div>
+      <div class="sec">Образование</div>
+      <div class="bar w88"></div><div class="bar w55"></div>
+      <div class="sec">Навыки</div>
+      <div class="chips"><span class="chip">Figma</span><span class="chip">UX</span><span class="chip">Прототипы</span><span class="chip">Аналитика</span></div>
+    </div>
+  </div>
+</div>
+</body></html>

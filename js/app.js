@@ -1096,7 +1096,26 @@ function bindPayment() {
   $('#payLater').addEventListener('click', close);
   modal.addEventListener('click', e => { if (e.target === modal) close(); });
 
+  const consent = $('#pdConsent');
+  const payBtn = $('#payBtn');
+  const syncPay = () => { payBtn.disabled = !(consent && consent.checked); };
+  if (consent) {
+    consent.addEventListener('change', syncPay);
+    syncPay();
+  }
+
   $('#payBtn').addEventListener('click', () => {
+    if (!consent || !consent.checked) {
+      toast('Отметьте согласие на обработку персональных данных');
+      return;
+    }
+    // Фиксируем факт согласия (дата и редакция документа) — доказательство для оператора ПДн
+    try {
+      localStorage.setItem('rezumeio_consent_v1', JSON.stringify({
+        at: new Date().toISOString(),
+        doc: 'consent-2026-11-29'
+      }));
+    } catch (e) {}
     if (PAYMENT.mode === 'live' && PAYMENT.url) {
       // Здесь будет реальная оплата: редирект на платёжную ссылку
       window.location.href = PAYMENT.url;
