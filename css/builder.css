@@ -425,6 +425,7 @@ body.builder{background:var(--ui-soft);overflow:hidden}
   cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .ac-item:hover,.ac-item.ac-on{background:var(--ui-field2)}
+.ac-sub{margin-left:8px;color:var(--ui-muted2);font-size:12px}
 .paper-loading{
   min-height:1122px;display:flex;align-items:center;justify-content:center;
   color:var(--ui-muted2);font-size:14px;

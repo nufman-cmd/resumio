@@ -199,6 +199,112 @@
     window.addEventListener('resize', close);
   }
 
+  /* ---- курсы: многострочное поле, подсказки по текущему фрагменту строки ---- */
+  function bindCourses(area) {
+    if (!area || bound.has(area)) return;
+    var list = window.COURSE_LIST;
+    if (!list || !list.length) return;
+    bound.add(area);
+    area.setAttribute('autocomplete', 'off');
+
+    var pop = document.createElement('div');
+    pop.className = 'ac-pop';
+    pop.hidden = true;
+    document.body.appendChild(pop);
+
+    var items = [], idx = -1, frag = null, timer = null;
+
+    function fragment() {
+      var pos = area.selectionStart;
+      var head = area.value.slice(0, pos);
+      var m = head.match(/([^\n,;]*)$/);
+      var raw = m ? m[1] : '';
+      var text = raw.replace(/^\s+/, '');
+      return { start: pos - text.length, text: text };
+    }
+    function place() {
+      var r = area.getBoundingClientRect();
+      pop.style.left = Math.round(r.left) + 'px';
+      pop.style.top = Math.round(r.bottom + 4) + 'px';
+      pop.style.width = Math.round(r.width) + 'px';
+    }
+    function close() {
+      pop.hidden = true;
+      pop.innerHTML = '';
+      items = [];
+      idx = -1;
+    }
+    function paint() {
+      if (!items.length) { close(); return; }
+      pop.innerHTML = items.map(function (c, i) {
+        return '<div class="ac-item' + (i === idx ? ' ac-on' : '') + '" data-i="' + i + '">' +
+          esc(c.t) + '<span class="ac-sub">' + esc(c.p) + '</span></div>';
+      }).join('');
+      place();
+      pop.hidden = false;
+    }
+    function search(q) {
+      var ql = q.toLowerCase();
+      var scored = [];
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i];
+        var t = c.t.toLowerCase();
+        var score = 0;
+        if (t.indexOf(ql) === 0) score = 3;
+        else if (t.indexOf(' ' + ql) >= 0 || t.indexOf('«' + ql) >= 0) score = 2;
+        else if (t.indexOf(ql) >= 0) score = 1;
+        if (score) scored.push({ c: c, s: score, i: i });
+      }
+      scored.sort(function (a, b) { return b.s - a.s || a.i - b.i; });
+      return scored.slice(0, 8).map(function (x) { return x.c; });
+    }
+    function pick(i) {
+      if (i < 0 || i >= items.length || !frag) return;
+      var insert = items[i].t;
+      var pos = area.selectionStart;
+      var v = area.value;
+      area.value = v.slice(0, frag.start) + insert + v.slice(pos);
+      var caret = frag.start + insert.length;
+      try { area.setSelectionRange(caret, caret); } catch (e) { }
+      close();
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      area.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    area.addEventListener('input', function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        frag = fragment();
+        if (!frag.text || frag.text.length < 2) { close(); return; }
+        items = search(frag.text);
+        idx = -1;
+        paint();
+      }, 200);
+    });
+
+    area.addEventListener('keydown', function (e) {
+      if (pop.hidden) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault(); idx = Math.min(items.length - 1, idx + 1); paint();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault(); idx = Math.max(-1, idx - 1); paint();
+      } else if (e.key === 'Enter') {
+        if (idx >= 0) { e.preventDefault(); pick(idx); }
+      } else if (e.key === 'Escape' || e.key === 'Tab') {
+        close();
+      }
+    });
+
+    pop.addEventListener('mousedown', function (e) {
+      e.preventDefault();
+      var t = e.target && e.target.closest ? e.target.closest('.ac-item') : null;
+      if (t) pick(Number(t.getAttribute('data-i')));
+    });
+
+    area.addEventListener('blur', function () { setTimeout(close, 120); });
+    window.addEventListener('resize', close);
+  }
+
   /* ---- правила: какое поле каким справочником дополнять ---- */
   var RULES = [
     ['#position', 'positions'],
@@ -318,6 +424,7 @@
 
   function start() {
     refresh(document);
+    bindCourses(document.getElementById('extra'));
 
     ['#expList', '#eduList'].forEach(function (sel) {
       var host = document.querySelector(sel);
