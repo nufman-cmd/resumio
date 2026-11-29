@@ -212,7 +212,7 @@ body.builder{background:var(--ui-soft);overflow:hidden}
 /* ========== Модалка ========== */
 .modal-overlay{
   position:fixed;inset:0;background:var(--ui-a55);backdrop-filter:blur(4px);
-  display:none;place-items:center;z-index:100;padding:20px;overflow-y:auto;
+  display:none;place-items:center;z-index:4000;padding:20px;overflow-y:auto;
 }
 .modal-overlay.show{display:grid}
 .modal{

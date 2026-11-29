@@ -224,7 +224,7 @@ class Config:
     contact = ""
     offline = False
     hh_base = "https://api.hh.ru/suggests/"
-    rate_ip = 40
+    rate_ip = 120
     rate_global = 200
     trust_proxy = False
 
@@ -422,15 +422,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         ip = self.client_ip()
-        ok_ip, retry_ip = IP_LIMIT.allow(ip)
-        if not ok_ip:
-            self.send_json(429, {"error": "too many requests"}, {"Retry-After": str(retry_ip)})
-            return
-        ok_all, retry_all = GLOBAL_LIMIT.allow("global")
-        if not ok_all:
-            self.send_json(429, {"error": "service busy"}, {"Retry-After": str(retry_all)})
-            return
-
+        # кэш-хит не тратит лимит: иначе частые повторные префиксы
+        # («Моск», «Москв», …) выжигают квоту и подсказки умирают с 429
         key = endpoint + "|" + text.casefold()
         cached = CACHE.get(key)
         if cached is not None:
@@ -443,6 +436,15 @@ class Handler(BaseHTTPRequestHandler):
                 f"[suggest] {mask_ip(ip)} {endpoint} 200 hit "
                 f"{int((time.monotonic() - started) * 1000)}ms"
             )
+            return
+
+        ok_ip, retry_ip = IP_LIMIT.allow(ip)
+        if not ok_ip:
+            self.send_json(429, {"error": "too many requests"}, {"Retry-After": str(retry_ip)})
+            return
+        ok_all, retry_all = GLOBAL_LIMIT.allow("global")
+        if not ok_all:
+            self.send_json(429, {"error": "service busy"}, {"Retry-After": str(retry_all)})
             return
 
         # одинаковые запросы от разных пользователей ждут один поход в hh

@@ -731,6 +731,22 @@ function bindCopyGuard() {
   ['contextmenu', 'dragstart', 'selectstart', 'copy', 'cut'].forEach(ev =>
     zone.addEventListener(ev, block, true)
   );
+  // В предпросмотре лежит картинка: если человек пытается скопировать текст,
+  // объясняем, где его взять, вместо тихого отказа.
+  let lastHint = 0;
+  const hint = () => {
+    const now = Date.now();
+    if (now - lastHint < 4000) return;
+    lastHint = now;
+    toast('Предпросмотр — картинка. Текст резюме берётся кнопкой «Копировать текст»');
+  };
+  zone.addEventListener('copy', hint, true);
+  zone.addEventListener('cut', hint, true);
+  zone.addEventListener('contextmenu', hint, true);
+  // зона получает фокус по клику, иначе Ctrl+A/C в ней приходят с target=body
+  zone.setAttribute('tabindex', '-1');
+  zone.style.outline = 'none';
+  zone.addEventListener('mousedown', () => { try { zone.focus({ preventScroll: true }); } catch (e) {} }, true);
   // Ctrl/Cmd+A, C, X блокируем только внутри предпросмотра:
   // в остальном интерфейсе (подсказки, тексты, поля) копирование должно работать.
   document.addEventListener('keydown', e => {
@@ -738,8 +754,15 @@ function bindCopyGuard() {
     const k = String(e.key || '').toLowerCase();
     if (k !== 'a' && k !== 'c' && k !== 'x') return;
     const t = e.target;
-    if (!t || !t.closest || !t.closest('#previewScroll')) return;
-    if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return;
+    const inZone = t && t.closest && t.closest('#previewScroll');
+    const sel = window.getSelection && window.getSelection();
+    const selNode = sel && sel.anchorNode;
+    const selInZone = selNode && (selNode.nodeType === 1 ? selNode : selNode.parentNode) &&
+      (selNode.nodeType === 1 ? selNode : selNode.parentNode).closest &&
+      (selNode.nodeType === 1 ? selNode : selNode.parentNode).closest('#previewScroll');
+    if (!inZone && !selInZone) return;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (k === 'c') hint();
     e.preventDefault();
   }, true);
 }
@@ -750,11 +773,16 @@ function bindCopyGuard() {
    текст собираем из данных, а не из DOM. */
 function resumeToText() {
   const d = buildData();
+  /* buildData подставляет «Ваше имя» для предпросмотра — в тексте заглушке не место */
+  const fioReal = d.fio === 'Ваше имя' ? '' : d.fio;
+  const nothing = !fioReal && !d.p.position && !d.exp.length && !d.edu.length &&
+    !d.skills.length && !d.about && !d.extra && !d.langs.length;
+  if (nothing) return '';
   const L = [];
   const add = (...xs) => xs.forEach(x => { if (x !== '' && x != null) L.push(x); });
   const sec = t => L.push('', t);
 
-  add(d.fio, d.p.position);
+  add(fioReal, d.p.position);
 
   const head = contactItems(d).concat(hhItems(d));
   if (head.length) {
@@ -820,20 +848,29 @@ async function copyText(text) {
 }
 
 function bindCopyButton() {
-  const btn = $('#copyResume');
-  if (!btn) return;
-  btn.addEventListener('click', async () => {
-    const text = resumeToText();
-    const ok = await copyText(text);
+  const run = async (btn, label) => {
+    let text = '';
+    try { text = resumeToText(); } catch (err) { console.warn('copy text', err); }
+    if (!text || text.replace(/\s/g, '').length < 3) {
+      toast('Сначала заполните имя и должность — тогда текст будет что копировать');
+      return;
+    }
+    let ok = false;
+    try { ok = await copyText(text); } catch (err) { ok = false; }
     if (ok) {
       btn.classList.add('is-done');
       btn.textContent = 'Скопировано';
-      setTimeout(() => { btn.classList.remove('is-done'); btn.textContent = 'Копировать текст'; }, 2200);
+      setTimeout(() => { btn.classList.remove('is-done'); btn.textContent = label; }, 2200);
       toast('Текст резюме в буфере — вставьте в hh.ru, Word или письмо');
     } else {
       toast('Браузер не дал доступ к буферу обмена — попробуйте ещё раз', true);
     }
-  });
+  };
+  const btn = $('#copyResume');
+  if (btn) btn.addEventListener('click', () => run(btn, 'Копировать текст'));
+  /* копирование прямо из окна оплаты: забрать текст можно, не заплатив за PDF */
+  const modalBtn = $('#copyInModal');
+  if (modalBtn) modalBtn.addEventListener('click', () => run(modalBtn, 'Скопировать текст — бесплатно'));
 }
 
 /* ---------- Цветовые схемы резюме ----------
@@ -1177,7 +1214,13 @@ async function generatePDF() {
 /* ---------- Оплата ---------- */
 function bindPayment() {
   const modal = $('#payModal');
-  const open = () => modal.classList.add('show');
+  const open = () => {
+    /* подсказки автодополнения не должны висеть поверх затемнения */
+    document.querySelectorAll('.ac-pop').forEach(el => { el.hidden = true; el.innerHTML = ''; el.style.display = ''; });
+    document.querySelectorAll('.hint-pop').forEach(el => el.remove());
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    modal.classList.add('show');
+  };
   const close = () => modal.classList.remove('show');
 
   const startDownload = () => {

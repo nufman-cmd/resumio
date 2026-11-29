@@ -141,7 +141,19 @@
   /* маска даты: 01011995 → 01.01.1995 */
   function maskDate(el) {
     var raw = el.value, pos = el.selectionStart;
+    /* вставка ISO-даты (1990-05-14, из Excel/hh/документов) — переставляем в ДД.ММ.ГГГГ,
+       иначе маска 2-2-4 превращает её в мусор вида 19.90.0514 */
+    var iso = raw.match(/^\s*(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})\s*$/);
+    if (iso) {
+      var fix = iso[3].replace(/^(\d)$/, '0$1') + '.' + iso[2].replace(/^(\d)$/, '0$1') + '.' + iso[1];
+      el.value = fix;
+      try { el.setSelectionRange(fix.length, fix.length); } catch (e2) { /* ignore */ }
+      return;
+    }
     var d = raw.replace(/\D/g, '').slice(0, 8);
+    /* восемь цифр, начинающихся с года (19900514) — тоже считаем ISO-порядком */
+    if (/^(19|20)\d{6}$/.test(d)) d = d.slice(6, 8) + d.slice(4, 6) + d.slice(0, 4);
+
     var out = d.length > 4 ? d.slice(0, 2) + '.' + d.slice(2, 4) + '.' + d.slice(4)
             : d.length > 2 ? d.slice(0, 2) + '.' + d.slice(2)
             : d;
@@ -156,7 +168,9 @@
      видимое текстовое поле (можно печатать и вставлять)
      + прозрачная кнопка-иконка, открывающая нативный календарь */
   function makeHybrid(el) {
-    var kind = el.type;
+    /* тип читаем из атрибута: WebKit-сборка Playwright не поддерживает input[type=date]
+       и el.type там возвращает 'text' — маска бы просто не включилась */
+    var kind = (el.getAttribute('type') || '').toLowerCase() === 'date' ? 'date' : 'month';
     var wrap = document.createElement('span');
     wrap.className = 'date-wrap';
     el.parentNode.insertBefore(wrap, el);
