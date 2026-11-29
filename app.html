@@ -7,8 +7,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css">
-<link rel="stylesheet" href="css/builder.css">
+<link rel="stylesheet" href="css/style.css?v=5">
+<link rel="stylesheet" href="css/builder.css?v=5">
 </head>
 <body class="builder">
 
@@ -51,18 +51,18 @@
         <summary><span class="acc-num">1</span> Личная информация</summary>
         <div class="acc-body">
           <div class="field-row">
-            <label class="field"><span>Фамилия <b class="req">*</b></span><input type="text" id="lastName" placeholder="Иванов"></label>
-            <label class="field"><span>Имя <b class="req">*</b></span><input type="text" id="firstName" placeholder="Иван"></label>
+            <label class="field"><span>Фамилия <b class="req">*</b></span><input type="text" id="lastName" placeholder="Иванов" autocomplete="family-name" spellcheck="true" lang="ru"></label>
+            <label class="field"><span>Имя <b class="req">*</b></span><input type="text" id="firstName" placeholder="Иван" autocomplete="given-name" spellcheck="true" lang="ru"></label>
           </div>
-          <label class="field"><span>Отчество</span><input type="text" id="middleName" placeholder="Иванович"></label>
-          <label class="field"><span>Желаемая должность <b class="req">*</b></span><input type="text" id="position" placeholder="Менеджер по продажам"></label>
+          <label class="field"><span>Отчество</span><input type="text" id="middleName" placeholder="Иванович" autocomplete="additional-name" spellcheck="true" lang="ru"></label>
+          <label class="field"><span>Желаемая должность <b class="req">*</b> <button type="button" class="hint-btn" data-hint="positions">💡 Варианты</button></span><input type="text" id="position" placeholder="Менеджер по продажам" autocomplete="off" spellcheck="true" lang="ru"></label>
           <div class="field-row">
-            <label class="field"><span>Дата рождения</span><input type="text" id="birthDate" placeholder="01.01.1995"></label>
-            <label class="field"><span>Город</span><input type="text" id="city" placeholder="Санкт-Петербург"></label>
+            <label class="field"><span>Дата рождения</span><input type="date" id="birthDate" autocomplete="bday"></label>
+            <label class="field"><span>Город</span><input type="text" id="city" placeholder="Санкт-Петербург" autocomplete="address-level2" spellcheck="true" lang="ru"></label>
           </div>
           <div class="field-row">
-            <label class="field"><span>Телефон <b class="req">*</b></span><input type="text" id="phone" placeholder="+7 (999) 123-45-67"></label>
-            <label class="field"><span>Email <b class="req">*</b></span><input type="text" id="email" placeholder="ivan@mail.ru"></label>
+            <label class="field"><span>Телефон <b class="req">*</b></span><input type="text" id="phone" placeholder="+7 (999) 123-45-67" autocomplete="tel" inputmode="tel"></label>
+            <label class="field"><span>Email <b class="req">*</b></span><input type="text" id="email" placeholder="ivan@mail.ru" autocomplete="email" inputmode="email"></label>
           </div>
           <div class="photo-row">
             <div class="photo-preview" id="photoPreview">Фото</div>
@@ -83,8 +83,8 @@
         <summary><span class="acc-num">2</span> О себе</summary>
         <div class="acc-body">
           <label class="field">
-            <span>Коротко о вашем опыте и сильных сторонах</span>
-            <textarea id="about" rows="5" placeholder="Например: 5 лет в B2B-продажах, работал с крупными клиентами, увеличил выручку направления на 30%..."></textarea>
+            <span>Коротко о вашем опыте и сильных сторонах <button type="button" class="hint-btn" data-hint="about">💡 Подсказать</button></span>
+            <textarea id="about" rows="5" spellcheck="true" lang="ru" placeholder="Например: 5 лет в B2B-продажах, работал с крупными клиентами, увеличил выручку направления на 30%..."></textarea>
           </label>
         </div>
       </details>
@@ -112,8 +112,9 @@
         <summary><span class="acc-num">5</span> Навыки</summary>
         <div class="acc-body">
           <div class="tag-input-row">
-            <input type="text" id="skillInput" placeholder="Введите навык и нажмите Enter">
+            <input type="text" id="skillInput" placeholder="Введите навык и нажмите Enter" autocomplete="off" spellcheck="true" lang="ru">
             <button class="btn btn-primary btn-sm" type="button" id="addSkill">Добавить</button>
+            <button class="hint-btn hint-btn-sep" type="button" data-hint="skills">💡 Частые навыки</button>
           </div>
           <div class="tags" id="skillTags"></div>
           <p class="hint">Например: Excel, продажи, переговоры, Python, Figma.</p>
@@ -134,8 +135,8 @@
         <summary><span class="acc-num">7</span> Дополнительно</summary>
         <div class="acc-body">
           <label class="field">
-            <span>Курсы, сертификаты, достижения</span>
-            <textarea id="extra" rows="4" placeholder="Курс «Управление проектами», 2024&#10;Сертификат Google Analytics"></textarea>
+            <span>Курсы, сертификаты, достижения <button type="button" class="hint-btn" data-hint="courses">💡 Курсы</button> <button type="button" class="hint-btn" data-hint="achievements">💡 Достижения</button></span>
+            <textarea id="extra" rows="4" spellcheck="true" lang="ru" placeholder="Курс «Управление проектами», 2024&#10;Сертификат Google Analytics"></textarea>
           </label>
         </div>
       </details>
@@ -165,6 +166,15 @@
   </section>
 </main>
 
+<!-- Заглушка для печати страницы (Ctrl+P) -->
+<div class="print-guard">
+  <div class="pg-card">
+    <div class="pg-logo">Резюмио</div>
+    <h2>Это предпросмотр</h2>
+    <p>Чтобы получить готовое резюме в PDF, нажмите «Скачать PDF · 99 ₽» в конструкторе. Печать страницы и «Сохранить как PDF» из браузера дают пустой лист — так мы защищаем готовый документ.</p>
+  </div>
+</div>
+
 <!-- Модалка оплаты -->
 <div class="modal-overlay" id="payModal">
   <div class="modal">
@@ -187,6 +197,10 @@
 
 <script src="vendor/html2pdf.bundle.min.js"></script>
 <script src="vendor/jspdf.umd.min.js"></script>
-<script src="js/app.js"></script>
+<script src="js/config.js?v=1"></script>
+<script src="js/hints.js?v=5"></script>
+<script src="js/autocomplete.js?v=5"></script>
+<script src="js/app.js?v=5"></script>
+<script src="js/hints-ui.js?v=5"></script>
 </body>
 </html>

@@ -81,6 +81,15 @@ function loadState() {
     if (!Array.isArray(state.education) || !state.education.length) state.education = emptyState().education;
     if (!Array.isArray(state.languages) || !state.languages.length) state.languages = emptyState().languages;
     if (!Array.isArray(state.skills)) state.skills = [];
+
+    /* старые текстовые даты («Март 2020», «01.01.1995») → ISO под нативные пикеры */
+    if (state.personal.birthDate) {
+      state.personal.birthDate = toDate(state.personal.birthDate) || state.personal.birthDate;
+    }
+    [state.experience, state.education].forEach(arr => (arr || []).forEach(e => {
+      const s = toMonth(e.start); if (s) e.start = s;
+      const en = toMonth(e.end); if (en) e.end = en;
+    }));
   } catch {}
 }
 
@@ -90,7 +99,7 @@ function bindPersonalFields() {
                 birthDate:'#birthDate', city:'#city', phone:'#phone', email:'#email' };
   for (const [key, sel] of Object.entries(map)) {
     const input = $(sel);
-    input.value = state.personal[key] || '';
+    input.value = key === 'birthDate' ? fmtDate(state.personal[key]) : (state.personal[key] || '');
     input.addEventListener('input', () => {
       state.personal[key] = input.value;
       scheduleRender(); saveState();
@@ -99,6 +108,13 @@ function bindPersonalFields() {
   const about = $('#about');
   about.value = state.about || '';
   about.addEventListener('input', () => { state.about = about.value; scheduleRender(); saveState(); });
+
+  /* нативный календарь: разумные границы для даты рождения */
+  const bd = $('#birthDate');
+  if (bd) {
+    bd.max = new Date().toISOString().slice(0, 10);
+    bd.min = '1930-01-01';
+  }
 
   const extra = $('#extra');
   extra.value = state.extra || '';
@@ -150,15 +166,15 @@ function renderExperience() {
     <div class="exp-item" data-i="${i}">
       ${state.experience.length > 1 ? `<button class="item-remove" type="button" data-del-exp="${i}" title="Удалить">×</button>` : ''}
       <div class="field-row">
-        <label class="field"><span>Должность</span><input type="text" data-exp="position" data-i="${i}" value="${esc(item.position)}" placeholder="Менеджер по продажам"></label>
+        <label class="field"><span>Должность <button type="button" class="hint-btn" data-hint="positions" data-i="${i}">💡 Варианты</button></span><input type="text" data-exp="position" data-i="${i}" value="${esc(item.position)}" placeholder="Менеджер по продажам"></label>
         <label class="field"><span>Компания</span><input type="text" data-exp="company" data-i="${i}" value="${esc(item.company)}" placeholder="ООО «Ромашка»"></label>
       </div>
       <div class="field-row">
-        <label class="field"><span>Начало</span><input type="text" data-exp="start" data-i="${i}" value="${esc(item.start)}" placeholder="Март 2020"></label>
-        <label class="field"><span>Окончание</span><input type="text" data-exp="end" data-i="${i}" value="${esc(item.end)}" placeholder="Август 2024" ${item.current ? 'disabled' : ''}></label>
+        <label class="field"><span>Начало</span><input type="month" data-exp="start" data-i="${i}" value="${toMonth(item.start)}"></label>
+        <label class="field"><span>Окончание</span><input type="month" data-exp="end" data-i="${i}" value="${toMonth(item.end)}" ${item.current ? 'disabled' : ''}></label>
       </div>
       <label class="check"><input type="checkbox" data-exp="current" data-i="${i}" ${item.current ? 'checked' : ''}> Работаю здесь по настоящее время</label>
-      <label class="field"><span>Обязанности и достижения (по одному пункту в строке)</span>
+      <label class="field"><span>Обязанности и достижения (по одному пункту в строке) <button type="button" class="hint-btn" data-hint="duties" data-i="${i}">💡 Подсказать</button></span>
         <textarea data-exp="duties" data-i="${i}" rows="4" placeholder="Увеличил продажи на 30%&#10;Вёл переговоры с ключевыми клиентами">${esc(item.duties)}</textarea>
       </label>
     </div>`).join('');
@@ -191,8 +207,8 @@ function renderEducation() {
       <label class="field"><span>Учебное заведение</span><input type="text" data-edu="school" data-i="${i}" value="${esc(item.school)}" placeholder="СПбГУ"></label>
       <label class="field"><span>Специальность / факультет</span><input type="text" data-edu="specialty" data-i="${i}" value="${esc(item.specialty)}" placeholder="Экономика и управление"></label>
       <div class="field-row">
-        <label class="field"><span>Год начала</span><input type="text" data-edu="start" data-i="${i}" value="${esc(item.start)}" placeholder="2015"></label>
-        <label class="field"><span>Год окончания</span><input type="text" data-edu="end" data-i="${i}" value="${esc(item.end)}" placeholder="2019"></label>
+        <label class="field"><span>Год начала</span><input type="month" data-edu="start" data-i="${i}" value="${toMonth(item.start)}"></label>
+        <label class="field"><span>Год окончания</span><input type="month" data-edu="end" data-i="${i}" value="${toMonth(item.end)}"></label>
       </div>
     </div>`).join('');
 
@@ -271,9 +287,61 @@ function buildData() {
            skills: state.skills, extra: state.extra.trim() };
 }
 
-function period(start, end, current) {
-  const s = (start || '').trim();
-  const e = current ? 'настоящее время' : (end || '').trim();
+const RU_MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь',
+                   'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+
+/* ---------- Даты: храним в ISO, показываем по-русски ---------- */
+function fmtMonth(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  const iso = /^\d{4}-\d{2}$/.test(s) ? s : toMonth(s);
+  if (!iso) return s;
+  const name = RU_MONTHS[Number(iso.slice(5, 7)) - 1] || '';
+  return name.charAt(0).toUpperCase() + name.slice(1) + ' ' + iso.slice(0, 4);
+}
+function fmtDate(v) {
+  const s = String(v || '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : s;
+}
+function fmtYear(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  const iso = /^\d{4}-\d{2}$/.test(s) ? s : toMonth(s);
+  if (iso) return iso.slice(0, 4);
+  const m = s.match(/\b(19|20)\d{2}\b/);
+  return m ? m[0] : s;
+}
+/* старые текстовые значения («Март 2020», «2020», «03.2020») → ISO для нативного пикера */
+function toMonth(v) {
+  const s = String(v || '').trim();
+  if (/^\d{4}-\d{2}$/.test(s)) return s;
+  const m = s.toLowerCase().match(/^([а-яё]+)\s+(\d{4})$/);
+  if (m) {
+    const idx = RU_MONTHS.findIndex(n => n.startsWith(m[1].slice(0, 3)));
+    if (idx >= 0) return m[2] + '-' + String(idx + 1).padStart(2, '0');
+  }
+  const m2 = s.match(/^(\d{1,2})[.\/\s-](\d{4})$/);
+  if (m2 && Number(m2[1]) >= 1 && Number(m2[1]) <= 12) {
+    return m2[2] + '-' + String(m2[1]).padStart(2, '0');
+  }
+  if (/^\d{4}$/.test(s)) return s + '-01';
+  return '';
+}
+function toDate(v) {
+  const s = String(v || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const m = s.match(/^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})$/);
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  const m2 = s.match(/^(\d{2})(\d{2})(\d{4})$/);
+  if (m2) return `${m2[3]}-${m2[2]}-${m2[1]}`;
+  return '';
+}
+
+function period(start, end, current, yearOnly) {
+  const f = yearOnly ? fmtYear : fmtMonth;
+  const s = f(start);
+  const e = current ? 'настоящее время' : f(end);
   if (!s && !e) return '';
   return `${s}${s && e ? ' — ' : ''}${e}`;
 }
@@ -290,7 +358,7 @@ function contactItems(d) {
   if (d.p.phone) items.push({ label: 'Телефон', value: d.p.phone });
   if (d.p.email) items.push({ label: 'Email', value: d.p.email });
   if (d.p.city) items.push({ label: 'Город', value: d.p.city });
-  if (d.p.birthDate) items.push({ label: 'Дата рождения', value: d.p.birthDate });
+  if (d.p.birthDate) items.push({ label: 'Дата рождения', value: fmtDate(d.p.birthDate) });
   return items;
 }
 
@@ -323,7 +391,7 @@ function tplClassic(d) {
               <div class="rs-entry-role">${esc(e.school || 'Учебное заведение')}</div>
               <div class="rs-entry-org">${esc(e.specialty || '')}</div>
             </div>
-            <div class="rs-entry-date">${esc(period(e.start, e.end, false))}</div>
+            <div class="rs-entry-date">${esc(period(e.start, e.end, false, true))}</div>
           </div>
         </div>`).join('')}
     </div>` : '';
@@ -395,7 +463,7 @@ function tplModern(d) {
               <div class="rs-entry-role">${esc(e.school || 'Учебное заведение')}</div>
               <div class="rs-entry-org">${esc(e.specialty || '')}</div>
             </div>
-            <div class="rs-entry-date">${esc(period(e.start, e.end, false))}</div>
+            <div class="rs-entry-date">${esc(period(e.start, e.end, false, true))}</div>
           </div>
         </div>`).join('')}
     </div>` : '';
@@ -454,7 +522,7 @@ function tplMinimal(d) {
               <div class="rs-entry-role">${esc(e.school || 'Учебное заведение')}</div>
               <div class="rs-entry-org">${esc(e.specialty || '')}</div>
             </div>
-            <div class="rs-entry-date">${esc(period(e.start, e.end, false))}</div>
+            <div class="rs-entry-date">${esc(period(e.start, e.end, false, true))}</div>
           </div>
         </div>`).join('')}
     </div>` : '';
@@ -493,16 +561,87 @@ function tplMinimal(d) {
 const TEMPLATES = { classic: tplClassic, modern: tplModern, minimal: tplMinimal };
 
 let renderTimer = null;
+let resumeHTML = '';
+let shotTimer = null, shotBusy = false, shotAgain = false;
+
 function scheduleRender() {
   clearTimeout(renderTimer);
   renderTimer = setTimeout(renderPreview, 60);
 }
+
+/* Предпросмотр рендерится в картинку: в DOM нет текста резюме,
+   поэтому выделить и скопировать его нельзя ни на одном устройстве. */
+function paperNode() {
+  const node = document.createElement('div');
+  node.className = 'paper';
+  node.style.cssText = 'width:794px;min-height:1122px;box-shadow:none;';
+  node.innerHTML = resumeHTML;
+  return node;
+}
+
 function renderPreview() {
   const tpl = TEMPLATES[state.template] || tplClassic;
+  resumeHTML = tpl(buildData());
   const paper = $('#paper');
-  const scrollTop = $('#previewScroll').scrollTop;
-  paper.innerHTML = tpl(buildData());
-  $('#previewScroll').scrollTop = scrollTop;
+  if (!paper.querySelector('img.rs-shot')) {
+    paper.innerHTML = '<div class="paper-loading">Готовим предпросмотр…</div>';
+  }
+  scheduleShot();
+}
+
+function scheduleShot() {
+  clearTimeout(shotTimer);
+  shotTimer = setTimeout(renderShot, 420);
+}
+
+async function renderShot() {
+  if (shotBusy) { shotAgain = true; return; }
+  if (!window.html2pdf || !resumeHTML) return;
+  shotBusy = true;
+  const paper = $('#paper');
+  const scroller = $('#previewScroll');
+  const scrollTop = scroller.scrollTop;
+  const holder = document.createElement('div');
+  holder.style.cssText = 'position:fixed;left:0;top:0;width:794px;background:#fff;z-index:-1;';
+  const node = paperNode();
+  holder.appendChild(node);
+  document.body.appendChild(holder);
+  try {
+    const scale = window.innerWidth < 700 ? 1.6 : 2;
+    const worker = html2pdf().set({
+      html2canvas: { scale, useCORS: true, backgroundColor: '#ffffff', logging: false }
+    }).from(node);
+    await worker.toCanvas();
+    const canvas = await worker.get('canvas');
+    let img = paper.querySelector('img.rs-shot');
+    if (!img) {
+      paper.innerHTML = '';
+      img = document.createElement('img');
+      img.className = 'rs-shot';
+      img.alt = 'Предпросмотр резюме';
+      img.draggable = false;
+      paper.appendChild(img);
+    }
+    img.src = canvas.toDataURL('image/jpeg', 0.96);
+    scroller.scrollTop = scrollTop;
+  } catch (err) {
+    console.error('shot', err);
+    // аварийный режим: показываем HTML, но выделение всё равно запрещено
+    paper.innerHTML = resumeHTML;
+  } finally {
+    holder.remove();
+    shotBusy = false;
+    if (shotAgain) { shotAgain = false; scheduleShot(); }
+  }
+}
+
+/* Запрет выделения, копирования и правого клика по предпросмотру */
+function bindCopyGuard() {
+  const zone = $('#previewScroll');
+  const block = e => { e.preventDefault(); return false; };
+  ['contextmenu', 'dragstart', 'selectstart', 'copy', 'cut'].forEach(ev =>
+    zone.addEventListener(ev, block, true)
+  );
 }
 
 /* ---------- Переключение шаблона ---------- */
@@ -567,17 +706,17 @@ function validate() {
 
 async function generatePDF() {
   if (!validate()) return;
+  // гарантируем свежую разметку, даже если ввод был мгновение назад
+  resumeHTML = (TEMPLATES[state.template] || tplClassic)(buildData());
   const btn = $('#downloadBtn');
   const oldText = btn.textContent;
   btn.textContent = 'Готовим PDF…';
   btn.disabled = true;
 
-  // клон в полном размере. Важно: держим его в точке 0,0 (за фоном),
+  // клон в полном размере из исходной HTML-разметки (в #paper лежит картинка).
+  // Важно: держим его в точке 0,0 (за фоном),
   // иначе html2canvas рендерит со сдвигом и обрезает левую часть.
-  const paper = $('#paper');
-  const clone = paper.cloneNode(true);
-  clone.style.width = '794px';
-  clone.style.minHeight = '1122px';
+  const clone = paperNode();
   const holder = document.createElement('div');
   holder.style.cssText = 'position:fixed;left:0;top:0;width:794px;background:#fff;z-index:-1;';
   holder.appendChild(clone);
@@ -676,6 +815,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindZoom();
   bindMobileTabs();
   bindPayment();
+  bindCopyGuard();
   renderPreview();
 
   $('#addExp').addEventListener('click', () => {

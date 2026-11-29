@@ -1,0 +1,221 @@
+/* =========================================================
+   Подсказки при вводе — из подсказок рынка труда через сервер Резюмио
+   (suggests: positions / companies / educational_institutions / skill_set)
+   Плюс включение встроенной проверки орфографии браузера.
+   ========================================================= */
+(function () {
+  'use strict';
+
+  var API = (function () {
+    var cfg = window.RESUMIO_HH || {};
+    var base = String(cfg.base || '/api/suggest').replace(/\/+$/, '');
+    return base + '/';
+  })();
+  var HH_ON = !(window.RESUMIO_HH && window.RESUMIO_HH.enabled === false);
+  var bound = new WeakSet();
+
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  /* Список подсказок живёт в <datalist> — это нативный блок браузера:
+     он сам рисует выпадашку и стрелки клавиатуры. */
+  function listFor(input) {
+    var id = input.getAttribute('data-hh-list');
+    if (id) return document.getElementById(id);
+    id = 'hh-list-' + Math.random().toString(36).slice(2, 9);
+    var dl = document.createElement('datalist');
+    dl.id = id;
+    document.body.appendChild(dl);
+    input.setAttribute('data-hh-list', id);
+    input.setAttribute('list', id);
+    return dl;
+  }
+
+  function bind(input, endpoint) {
+    if (!input || bound.has(input)) return;
+    bound.add(input);
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('spellcheck', 'true');
+    if (!input.getAttribute('lang')) input.setAttribute('lang', 'ru');
+    if (!HH_ON) return;
+
+    var dl = listFor(input);
+    var timer = null, last = '';
+
+    input.addEventListener('input', function () {
+      var q = input.value.trim();
+      if (q.length < 2) { dl.innerHTML = ''; last = ''; return; }
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        if (q === last) return;
+        last = q;
+        fetch(API + endpoint + '?text=' + encodeURIComponent(q))
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (!data || input.value.trim() !== q) return;
+            var items = (data.items || []).slice(0, 8);
+            dl.innerHTML = items.map(function (it) {
+              return '<option value="' + esc(it.text) + '"></option>';
+            }).join('');
+          })
+          .catch(function () { /* нет сети — молча, поле работает как обычно */ });
+      }, 280);
+    });
+  }
+
+  /* ---- правила: какое поле каким справочником дополнять ---- */
+  var RULES = [
+    ['#position', 'positions'],
+    ['[data-exp="position"]', 'positions'],
+    ['[data-exp="company"]', 'companies'],
+    ['[data-edu="school"]', 'educational_institutions'],
+    ['#skillInput', 'skill_set']
+  ];
+
+  /* ---- даты: текстовый ввод + календарь по клику на иконку ---- */
+  var ICON = '<svg class="date-ico" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">' +
+    '<rect x="3.6" y="5.2" width="16.8" height="15.2" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.7"/>' +
+    '<path d="M3.6 10h16.8M8.2 3.2v3.8M15.8 3.2v3.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+
+  function isoOf(el) {
+    var v = el.value;
+    return el.__kind === 'date' ? window.toDate(v) : window.toMonth(v);
+  }
+  function humanOf(el, iso) {
+    if (el.__year) return window.fmtYear(iso);
+    return el.__kind === 'date' ? window.fmtDate(iso) : window.fmtMonth(iso);
+  }
+
+  /* маска даты: 01011995 → 01.01.1995 */
+  function maskDate(el) {
+    var raw = el.value, pos = el.selectionStart;
+    var d = raw.replace(/\D/g, '').slice(0, 8);
+    var out = d.length > 4 ? d.slice(0, 2) + '.' + d.slice(2, 4) + '.' + d.slice(4)
+            : d.length > 2 ? d.slice(0, 2) + '.' + d.slice(2)
+            : d;
+    if (out !== raw) {
+      el.value = out;
+      var p = Math.max(0, pos + out.length - raw.length);
+      try { el.setSelectionRange(p, p); } catch (err) { /* ignore */ }
+    }
+  }
+
+  /* нативный input[type=date|month] → гибрид:
+     видимое текстовое поле (можно печатать и вставлять)
+     + прозрачная кнопка-иконка, открывающая нативный календарь */
+  function makeHybrid(el) {
+    var kind = el.type;
+    var wrap = document.createElement('span');
+    wrap.className = 'date-wrap';
+    el.parentNode.insertBefore(wrap, el);
+    wrap.appendChild(el);
+
+    el.type = 'text';
+    el.setAttribute('autocomplete', 'off');
+    el.__kind = kind;
+    /* в образовании достаточно года — месяц в резюме не печатается */
+    try { el.__year = !!(el.closest && el.closest('#eduList')); } catch (err) { el.__year = false; }
+    el.placeholder = kind === 'date' ? '01.01.1995' : (el.__year ? '2015' : 'Март 2020');
+    el.value = humanOf(el, el.value);
+
+    var pick = document.createElement('input');
+    pick.type = kind;
+    pick.className = 'date-pick';
+    pick.tabIndex = -1;
+    pick.setAttribute('aria-label', kind === 'date' ? 'Выбрать дату в календаре' : 'Выбрать месяц в календаре');
+    pick.value = isoOf(el);
+    wrap.appendChild(pick);
+    wrap.insertAdjacentHTML('beforeend', ICON);
+
+    el.__pick = pick;
+
+    el.addEventListener('input', function () {
+      if (kind === 'date') maskDate(el);
+      pick.value = isoOf(el);
+    });
+
+    el.addEventListener('blur', function () {
+      var iso = isoOf(el);
+      if (!iso) return;
+      el.value = humanOf(el, iso);
+      pick.value = iso;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    pick.addEventListener('change', function () {
+      if (!pick.value) return;
+      el.value = humanOf(el, pick.value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  function upgradeDates(root) {
+    Array.prototype.forEach.call(
+      (root || document).querySelectorAll('input[type="date"],input[type="month"]'),
+      function (el) {
+        if (el.__pick || el.classList.contains('date-pick')) return;
+        makeHybrid(el);
+      }
+    );
+    /* серое поле — серый и календарь */
+    Array.prototype.forEach.call((root || document).querySelectorAll('.date-wrap'), function (w) {
+      var txt = w.querySelector('input:not(.date-pick)');
+      var pk = w.querySelector('.date-pick');
+      if (txt && pk) pk.disabled = txt.disabled;
+    });
+  }
+
+  function refresh(root) {
+    upgradeDates(root);
+    RULES.forEach(function (rule) {
+      Array.prototype.forEach.call(
+        (root || document).querySelectorAll(rule[0]),
+        function (el) { bind(el, rule[1]); }
+      );
+    });
+  }
+
+  function start() {
+    refresh(document);
+
+    /* блоки опыта/образования перерисовываются целиком — следим и привязываем новые поля */
+    ['#expList', '#eduList'].forEach(function (sel) {
+      var host = document.querySelector(sel);
+      if (!host) return;
+      new MutationObserver(function () { refresh(host); })
+        .observe(host, { childList: true, subtree: true });
+    });
+
+    /* клик по иконке календаря — открываем нативный пикер */
+    document.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!t || t.tagName !== 'INPUT' || !t.classList || !t.classList.contains('date-pick')) return;
+      if (t.disabled) return;
+      var el = t.previousElementSibling;
+      if (!el || el.disabled) return;
+      t.value = el.__kind === 'date' ? window.toDate(el.value) : window.toMonth(el.value);
+      try { if (t.showPicker) t.showPicker(); } catch (err) { /* старый браузер — откроется по индикатору */ }
+    });
+
+    /* встроенная проверка орфографии браузера — на все свободные текстовые поля */
+    var NO_SPELL = { phone: 1, email: 1, birthDate: 1 };
+    document.addEventListener('focusin', function (e) {
+      var t = e.target;
+      if (!t || !t.tagName) return;
+      var free = t.tagName === 'TEXTAREA' ||
+        (t.tagName === 'INPUT' && (t.type === 'text' || t.type === 'search'));
+      if (!free || t.getAttribute('spellcheck') === 'false') return;
+      if (NO_SPELL[t.id] || /^(tel|email|bday|url)$/.test(t.getAttribute('autocomplete') || '')) return;
+      t.setAttribute('spellcheck', 'true');
+      if (!t.getAttribute('lang')) t.setAttribute('lang', 'ru');
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start);
+  } else {
+    start();
+  }
+})();
