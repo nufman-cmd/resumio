@@ -1,6 +1,7 @@
 /* =========================================================
    Подсказки при вводе — из подсказок рынка труда через сервер Резюмио
    (suggests: positions / companies / educational_institutions / skill_set)
+   Плюс локальный слой: window.VUZ_LIST и window.COMPANY_LIST для офлайн-работы.
    Плюс включение встроенной проверки орфографии браузера.
    ========================================================= */
 (function () {
@@ -17,6 +18,46 @@
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  /* Нормализация строки для дедупликации: нижний регистр, без пробелов и кавычек */
+  function norm(s) {
+    return String(s).toLowerCase().replace(/[\s«»"']/g, '');
+  }
+
+  /* Получение локального списка по эндпоинту */
+  function getLocalList(endpoint) {
+    if (endpoint === 'educational_institutions' && window.VUZ_LIST) {
+      return window.VUZ_LIST.map(function (v) {
+        return { text: v.n, extra: v.s, city: v.c };
+      });
+    }
+    if (endpoint === 'companies' && window.COMPANY_LIST) {
+      return window.COMPANY_LIST.map(function (c) {
+        return { text: c.n, extra: '', city: c.c };
+      });
+    }
+    return null;
+  }
+
+  /* Фильтр локальных совпадений: по n и s (extra), регистронезависимо.
+     Вес: начало строки > вхождение где угодно */
+  function filterLocal(list, q, max) {
+    if (!list || !list.length) return [];
+    var ql = q.toLowerCase();
+    var scored = [];
+    list.forEach(function (item) {
+      var t = item.text.toLowerCase();
+      var e = (item.extra || '').toLowerCase();
+      var score = 0;
+      if (t.indexOf(ql) === 0) score = 3;
+      else if (e && e.indexOf(ql) === 0) score = 2;
+      else if (t.indexOf(ql) >= 0) score = 1;
+      else if (e && e.indexOf(ql) >= 0) score = 0.5;
+      if (score > 0) scored.push({ item: item, score: score });
+    });
+    scored.sort(function (a, b) { return b.score - a.score; });
+    return scored.slice(0, max).map(function (s) { return s.item.text; });
   }
 
   /* Свой выпадающий список: <datalist> в Chrome не открывается, если
@@ -38,6 +79,7 @@
     document.body.appendChild(pop);
 
     var items = [], idx = -1, timer = null, last = '', seq = 0, skip = false;
+    var localList = getLocalList(endpoint);
 
     function place() {
       var r = input.getBoundingClientRect();
@@ -69,8 +111,19 @@
       input.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
+    /* Показать первые 8 локальных при фокусе пустого поля */
+    input.addEventListener('focus', function () {
+      var q = input.value.trim();
+      if (!q && localList && localList.length) {
+        var localMatches = localList.slice(0, 8).map(function (it) { return it.text; });
+        items = localMatches;
+        idx = -1;
+        paint();
+      }
+    });
+
     input.addEventListener('input', function () {
-      if (skip) { skip = false; return; } /* выбор из списка — новый поиск не нужен */
+      if (skip) { skip = false; return; }
       var q = input.value.trim();
       if (q.length < 2) { close(); last = ''; return; }
       clearTimeout(timer);
@@ -78,15 +131,47 @@
         if (q === last) return;
         last = q;
         var my = ++seq;
-        fetch(API + endpoint + '?text=' + encodeURIComponent(q))
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .then(function (data) {
-            if (my !== seq || input.value.trim() !== q) return;
-            items = ((data && data.items) || []).slice(0, 8).map(function (it) { return it.text; });
-            idx = -1;
-            paint();
-          })
-          .catch(function () { /* нет сети — молча, поле работает как обычно */ });
+
+        /* 1) Сначала локальные совпадения */
+        var localMatches = filterLocal(localList, q, 10);
+
+        /* 2) Потом запрос к HH (если есть сеть и включено) */
+        if (HH_ON) {
+          fetch(API + endpoint + '?text=' + encodeURIComponent(q))
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+              if (my !== seq || input.value.trim() !== q) return;
+              var hhItems = ((data && data.items) || []).slice(0, 10).map(function (it) { return it.text; });
+
+              /* Дедупликация: локальные + HH, максимум 10 */
+              var seen = new Set();
+              var combined = [];
+              localMatches.forEach(function (t) {
+                var n = norm(t);
+                if (!seen.has(n)) { seen.add(n); combined.push(t); }
+              });
+              hhItems.forEach(function (t) {
+                var n = norm(t);
+                if (!seen.has(n) && combined.length < 10) { seen.add(n); combined.push(t); }
+              });
+
+              items = combined;
+              idx = -1;
+              paint();
+            })
+            .catch(function () {
+              /* Сеть недоступна или ошибка — показываем только локальные */
+              if (my !== seq || input.value.trim() !== q) return;
+              items = localMatches;
+              idx = -1;
+              paint();
+            });
+        } else {
+          /* HH отключено — только локальные */
+          items = localMatches;
+          idx = -1;
+          paint();
+        }
       }, 240);
     });
 
@@ -138,20 +223,17 @@
     return el.__kind === 'date' ? window.fmtDate(iso) : window.fmtMonth(iso);
   }
 
-  /* маска даты: 01011995 → 01.01.1995 */
+  /* маска даты: 01011995 -> 01.01.1995 */
   function maskDate(el) {
     var raw = el.value, pos = el.selectionStart;
-    /* вставка ISO-даты (1990-05-14, из Excel/hh/документов) — переставляем в ДД.ММ.ГГГГ,
-       иначе маска 2-2-4 превращает её в мусор вида 19.90.0514 */
     var iso = raw.match(/^\s*(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})\s*$/);
     if (iso) {
       var fix = iso[3].replace(/^(\d)$/, '0$1') + '.' + iso[2].replace(/^(\d)$/, '0$1') + '.' + iso[1];
       el.value = fix;
-      try { el.setSelectionRange(fix.length, fix.length); } catch (e2) { /* ignore */ }
+      try { el.setSelectionRange(fix.length, fix.length); } catch (e2) { }
       return;
     }
     var d = raw.replace(/\D/g, '').slice(0, 8);
-    /* восемь цифр, начинающихся с года (19900514) — тоже считаем ISO-порядком */
     if (/^(19|20)\d{6}$/.test(d)) d = d.slice(6, 8) + d.slice(4, 6) + d.slice(0, 4);
 
     var out = d.length > 4 ? d.slice(0, 2) + '.' + d.slice(2, 4) + '.' + d.slice(4)
@@ -160,16 +242,11 @@
     if (out !== raw) {
       el.value = out;
       var p = Math.max(0, pos + out.length - raw.length);
-      try { el.setSelectionRange(p, p); } catch (err) { /* ignore */ }
+      try { el.setSelectionRange(p, p); } catch (err) { }
     }
   }
 
-  /* нативный input[type=date|month] → гибрид:
-     видимое текстовое поле (можно печатать и вставлять)
-     + прозрачная кнопка-иконка, открывающая нативный календарь */
   function makeHybrid(el) {
-    /* тип читаем из атрибута: WebKit-сборка Playwright не поддерживает input[type=date]
-       и el.type там возвращает 'text' — маска бы просто не включилась */
     var kind = (el.getAttribute('type') || '').toLowerCase() === 'date' ? 'date' : 'month';
     var wrap = document.createElement('span');
     wrap.className = 'date-wrap';
@@ -179,7 +256,6 @@
     el.type = 'text';
     el.setAttribute('autocomplete', 'off');
     el.__kind = kind;
-    /* в образовании достаточно года — месяц в резюме не печатается */
     try { el.__year = !!(el.closest && el.closest('#eduList')); } catch (err) { el.__year = false; }
     el.placeholder = kind === 'date' ? '01.01.1995' : (el.__year ? '2015' : 'Март 2020');
     el.value = humanOf(el, el.value);
@@ -223,7 +299,6 @@
         makeHybrid(el);
       }
     );
-    /* серое поле — серый и календарь */
     Array.prototype.forEach.call((root || document).querySelectorAll('.date-wrap'), function (w) {
       var txt = w.querySelector('input:not(.date-pick)');
       var pk = w.querySelector('.date-pick');
@@ -244,7 +319,6 @@
   function start() {
     refresh(document);
 
-    /* блоки опыта/образования перерисовываются целиком — следим и привязываем новые поля */
     ['#expList', '#eduList'].forEach(function (sel) {
       var host = document.querySelector(sel);
       if (!host) return;
@@ -252,7 +326,6 @@
         .observe(host, { childList: true, subtree: true });
     });
 
-    /* клик по иконке календаря — открываем нативный пикер */
     document.addEventListener('click', function (e) {
       var t = e.target;
       if (!t || t.tagName !== 'INPUT' || !t.classList || !t.classList.contains('date-pick')) return;
@@ -260,10 +333,9 @@
       var el = t.previousElementSibling;
       if (!el || el.disabled) return;
       t.value = el.__kind === 'date' ? window.toDate(el.value) : window.toMonth(el.value);
-      try { if (t.showPicker) t.showPicker(); } catch (err) { /* старый браузер — откроется по индикатору */ }
+      try { if (t.showPicker) t.showPicker(); } catch (err) { }
     });
 
-    /* встроенная проверка орфографии браузера — на все свободные текстовые поля */
     var NO_SPELL = { phone: 1, email: 1, birthDate: 1 };
     document.addEventListener('focusin', function (e) {
       var t = e.target;
