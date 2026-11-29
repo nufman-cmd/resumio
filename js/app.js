@@ -583,6 +583,7 @@ function paperNode() {
 }
 
 function renderPreview() {
+  applyUITheme();
   const tpl = TEMPLATES[state.template] || tplClassic;
   resumeHTML = tpl(buildData());
   const paper = $('#paper');
@@ -713,6 +714,15 @@ function hexToHsl(hex) {
   const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
   return [h, s, l];
 }
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return [0, 0, 0];
+  const n = parseInt(m[1], 16);
+  return [n >> 16 & 255, n >> 8 & 255, n & 255];
+}
+function rgbToHex(r, g, b) {
+  return '#' + [r, g, b].map(v => Math.min(255, Math.max(0, Math.round(v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
 function hslToHex(h, s, l) {
   h = ((h % 360) + 360) % 360; s = Math.min(1, Math.max(0, s)); l = Math.min(1, Math.max(0, l));
   const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = l - c / 2;
@@ -757,7 +767,87 @@ function applyAccent(node) {
   return node;
 }
 
-/* ---------- Переключение шаблона ---------- */
+/* ---------- Тема интерфейса вслед за цветом резюме ---------- */
+const UI_THEME_VARS = ['--g900','--g800','--g700','--g600','--g500','--g400','--g200','--g100','--g50',
+  '--ink','--muted','--line','--ui-ink2','--ui-muted2','--ui-line2','--ui-line3','--ui-line4',
+  '--ui-soft','--ui-soft2','--ui-soft3','--ui-soft4','--ui-panel','--ui-panel2','--ui-panel3',
+  '--ui-canvas','--ui-field','--ui-field2','--ui-ring','--ui-tint',
+  '--ui-a12','--ui-a16','--ui-a55','--ui-a25','--ui-a28','--ui-a30','--ui-a38','--ui-edge'];
+
+function mixHex(a, b, t) {
+  const A = hexToRgb(a), B = hexToRgb(b);
+  const m = (x, y) => Math.round(x * t + y * (1 - t));
+  return rgbToHex(m(A[0], B[0]), m(A[1], B[1]), m(A[2], B[2]));
+}
+function rgbaHex(hex, a) {
+  const c = hexToRgb(hex);
+  return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+}
+
+/* из выбранного цвета строим шкалу для кнопок, панелей и границ */
+function uiThemeVars(hex) {
+  const [h0, s0, l0] = hexToHsl(hex);
+  const neutral = s0 < .16;                       // графит и серые оставляем серыми
+  const h = neutral ? 210 : h0;
+  const s = neutral ? .05 : Math.max(.28, Math.min(.72, s0));
+  const l = neutral ? .30 : (l0 > .6 ? .30 : Math.max(.20, Math.min(.36, l0 || .30)));
+  const v = {
+    '--g900': hslToHex(h, s, Math.max(.06, l * .42)),
+    '--g800': hslToHex(h, s, Math.max(.10, l * .62)),
+    '--g700': hslToHex(h, s, Math.max(.16, l - .02)),
+    '--g600': hslToHex(h, s, Math.min(.52, l + .03)),
+    '--g500': hslToHex(h, s, Math.min(.55, l + .09)),
+    '--g400': hslToHex(h, Math.min(.9, s + .06), Math.min(.64, l + .20)),
+    '--g200': hslToHex(h, Math.max(.12, s - .10), .84),
+    '--g100': hslToHex(h, Math.max(.10, s - .18), .92),
+    '--g50':  hslToHex(h, Math.max(.08, s * .60), .965),
+    '--ink':  hslToHex(h, Math.min(.35, s * .50), .12),
+    '--muted': hslToHex(h, Math.min(.14, s * .25), .42),
+    '--line': hslToHex(h, Math.min(.22, s * .35), .89)
+  };
+  v['--ui-ink2']   = mixHex(v['--ink'], v['--muted'], .70);
+  v['--ui-muted2'] = mixHex(v['--muted'], '#FFFFFF', .55);
+  v['--ui-line2']  = v['--line'];
+  v['--ui-line3']  = mixHex(v['--line'], v['--g200'], .70);
+  v['--ui-line4']  = mixHex(v['--line'], '#FFFFFF', .55);
+  v['--ui-soft']   = mixHex(v['--g50'], v['--line'], .55);
+  v['--ui-soft2']  = mixHex(v['--g50'], '#FFFFFF', .75);
+  v['--ui-soft3']  = mixHex(v['--g50'], v['--line'], .50);
+  v['--ui-soft4']  = mixHex(v['--g50'], v['--line'], .85);
+  v['--ui-panel']  = mixHex(v['--g50'], '#FFFFFF', .65);
+  v['--ui-panel2'] = mixHex(v['--g50'], '#FFFFFF', .50);
+  v['--ui-panel3'] = mixHex(v['--g50'], '#FFFFFF', .30);
+  v['--ui-canvas'] = mixHex(v['--g50'], v['--line'], .30);
+  v['--ui-field']  = mixHex(v['--g50'], '#FFFFFF', .20);
+  v['--ui-field2'] = mixHex(v['--g50'], '#FFFFFF', .60);
+  v['--ui-ring']   = rgbaHex(v['--g400'], .15);
+  v['--ui-tint']   = rgbaHex(v['--g900'], .06);
+  v['--ui-a12']    = rgbaHex(v['--g900'], .12);
+  v['--ui-a16']    = rgbaHex(v['--g900'], .16);
+  v['--ui-a55']    = rgbaHex(v['--g900'], .55);
+  v['--ui-a25']    = rgbaHex(v['--g600'], .25);
+  v['--ui-a28']    = rgbaHex(v['--g600'], .28);
+  v['--ui-a30']    = rgbaHex(v['--g600'], .30);
+  v['--ui-a38']    = rgbaHex(v['--g600'], .38);
+  v['--ui-edge']   = rgbaHex(v['--g500'], .45);
+  return v;
+}
+let _uiThemeKey = null;
+function applyUITheme() {
+  const key = state.accent + '|' + (state.accent === 'custom' ? state.accentHex : '');
+  if (key === _uiThemeKey) return;
+  _uiThemeKey = key;
+  const root = document.documentElement;
+  if (state.accent === 'green') {                 // фирменная зелёная — родные значения из style.css
+    UI_THEME_VARS.forEach(v => root.style.removeProperty(v));
+    return;
+  }
+  const base = state.accent === 'custom' ? (state.accentHex || '#1B8A5A')
+                                         : (ACCENTS[state.accent] || ACCENTS.green).c[1];
+  const vars = uiThemeVars(base);
+  Object.keys(vars).forEach(k => root.style.setProperty(k, vars[k]));
+}
+
 function bindTemplateSwitch() {
   $$('.tpl-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tpl === state.template);

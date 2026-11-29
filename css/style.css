@@ -17,6 +17,33 @@
   --shadow-sm:0 1px 2px rgba(11,61,46,.06),0 2px 8px rgba(11,61,46,.06);
   --shadow-md:0 4px 16px rgba(11,61,46,.10),0 12px 40px rgba(11,61,46,.08);
   --shadow-lg:0 8px 32px rgba(11,61,46,.14),0 24px 64px rgba(11,61,46,.12);
+
+  /* производные оттенки интерфейса — их пересчитывает app.js, когда меняется цвет резюме */
+  --ui-ink2:#3D564C;
+  --ui-muted2:#8FA39A;
+  --ui-line2:#DBE8E1;
+  --ui-line3:#C6D8CF;
+  --ui-line4:#E3EAE6;
+  --ui-soft:#EDF3EF;
+  --ui-soft2:#F3F6F4;
+  --ui-soft3:#EAF1ED;
+  --ui-soft4:#F3F7F5;
+  --ui-panel:#F7FAF8;
+  --ui-panel2:#F1F6F3;
+  --ui-panel3:#FAFCFB;
+  --ui-canvas:#E6EDE9;
+  --ui-field:#FCFEFC;
+  --ui-field2:#F4FAF7;
+  --ui-ring:rgba(63,191,134,.15);
+  --ui-tint:rgba(11,61,46,.06);
+  --ui-a12:rgba(11,61,46,.12);
+  --ui-a16:rgba(20,50,40,.16);
+  --ui-a55:rgba(10,30,23,.55);
+  --ui-a25:rgba(27,138,90,.25);
+  --ui-a28:rgba(27,138,90,.28);
+  --ui-a30:rgba(27,138,90,.30);
+  --ui-a38:rgba(27,138,90,.38);
+  --ui-edge:rgba(34,160,107,.45);
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html{scroll-behavior:smooth}
