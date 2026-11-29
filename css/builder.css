@@ -268,9 +268,17 @@ body.builder{background:var(--ui-soft);overflow:hidden}
   .field-row{flex-direction:column}
   .photo-row{flex-direction:column}
 }
+/* Шапка на узких экранах: шаблоны уходят на свою строку и не выталкивают кнопку PDF */
+@media (max-width:600px){
+  .bh-right{flex-wrap:wrap;justify-content:flex-start;row-gap:8px}
+  .accent-switch{flex:1 1 auto;min-width:0;overflow-x:auto;flex-shrink:1;-webkit-overflow-scrolling:touch}
+  .tpl-switch{order:3;flex:1 1 100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .bh-right>.btn-sm{flex:0 0 auto;margin-left:auto}
+}
 @media (max-width:420px){
   .logo-text{display:none}
   .btn-sm{padding:10px 13px;font-size:13px}
+  .builder-header{padding:12px}
 }
 
 /* ========== Печать ========== */
@@ -363,6 +371,17 @@ body.builder{background:var(--ui-soft);overflow:hidden}
 .hint-search:focus{border-color:var(--g400);box-shadow:0 0 0 3px var(--ui-ring)}
 .hint-search-note{min-height:0;margin:0 0 2px;font-size:11.5px;line-height:1.35;color:var(--muted)}
 .hint-search-note:empty{display:none}
+
+/* Кнопка копирования текста резюме */
+.pt-tools{display:flex;align-items:center;gap:8px}
+.pt-copy{
+  border:1px solid var(--ui-line2);background:#fff;color:var(--ui-ink2);
+  font:700 12px/1 'Manrope',system-ui,sans-serif;padding:8px 12px;border-radius:9px;
+  cursor:pointer;white-space:nowrap;transition:.16s;
+}
+.pt-copy:hover{border-color:var(--ui-a38);color:var(--g600);background:var(--ui-soft3)}
+.pt-copy:active{transform:translateY(1px)}
+.pt-copy.is-done{border-color:var(--g600);color:#fff;background:var(--g600)}
 
 /* ---------- Защита предпросмотра от копирования ---------- */
 #previewScroll, #previewScroll *{
