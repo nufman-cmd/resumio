@@ -27,7 +27,9 @@ function emptyState() {
     skills: [],
     languages: [{ lang:'', level:'' }],
     extra: '',
-    template: 'classic'
+    template: 'classic',
+    accent: 'green',
+    accentHex: ''
   };
 }
 let state = emptyState();
@@ -576,6 +578,7 @@ function paperNode() {
   node.className = 'paper';
   node.style.cssText = 'width:794px;min-height:1122px;box-shadow:none;';
   node.innerHTML = resumeHTML;
+  applyAccent(node);
   return node;
 }
 
@@ -676,6 +679,84 @@ function bindCopyGuard() {
   }, true);
 }
 
+/* ---------- Цветовые схемы резюме ----------
+   Каждая палитра — 9 оттенков одного цвета:
+   0 самый тёмный · 1 основной · 2 средний · 3 светлый бордер
+   4 тёмная боковая панель · 5 светлый текст на тёмном
+   6 фон плашек · 7 акцент на тёмном · 8 бордер плашек
+--------------------------------------------- */
+const ACCENTS = {
+  green:      { name:'Изумруд',       c:['#0B3D2E','#146C4B','#1B8A5A','#DCF3E7','#0F4F3A','#E2F4EA','#EDF7F1','#8FD9B6','#CFE5D9'] },
+  blue:       { name:'Синий',         c:['#0E2138','#1B4B7F','#2C6CA8','#D9E7F5','#123A63','#E2ECF8','#EDF3FB','#93BDE4','#C7DCF0'] },
+  teal:       { name:'Бирюзовый',     c:['#08272F','#0F5763','#177786','#D3EDF1','#0A3C45','#DFF2F5','#EBF7F9','#85CBD6','#BFE2E8'] },
+  violet:     { name:'Фиолетовый',    c:['#251137','#4E2A7D','#6D45A6','#E4D8F3','#382055','#ECE3F8','#F3EDFB','#BFA3E0','#D9C8EE'] },
+  burgundy:   { name:'Бордовый',      c:['#360F16','#74202B','#9A3341','#F0D9DD','#53161F','#F8E5E8','#FAEEF0','#E39FA7','#E8C6CB'] },
+  terracotta: { name:'Терракотовый',  c:['#381A0B','#8F4116','#B65322','#F4DECE','#63290F','#FAE9DC','#FCF2E9','#E9AE85','#EDD0BB'] },
+  graphite:   { name:'Графит',        c:['#16191D','#343B43','#4E5863','#DFE4E8','#21262C','#E6EAEE','#F0F2F4','#A3AFBA','#C9D1D8'] },
+  rose:       { name:'Розовый',       c:['#35101F','#7E2649','#A03A62','#F2D8E3','#5C1B37','#F9E4ED','#FBF0F5','#E09BB8','#E7C4D5'] }
+};
+
+function hexToHsl(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return [150, .45, .3];
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = 0;
+  if (d) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60; if (h < 0) h += 360;
+  }
+  const l = (max + min) / 2;
+  const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+  return [h, s, l];
+}
+function hslToHex(h, s, l) {
+  h = ((h % 360) + 360) % 360; s = Math.min(1, Math.max(0, s)); l = Math.min(1, Math.max(0, l));
+  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = l - c / 2;
+  let rgb = [0, 0, 0];
+  if (h < 60) rgb = [c, x, 0]; else if (h < 120) rgb = [x, c, 0];
+  else if (h < 180) rgb = [0, c, x]; else if (h < 240) rgb = [0, x, c];
+  else if (h < 300) rgb = [x, 0, c]; else rgb = [c, 0, x];
+  return '#' + rgb.map(v => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+/* из одного выбранного цвета делаем полную палитру */
+function paletteFrom(hex) {
+  const [h0, s0, l0] = hexToHsl(hex);
+  const neutral = s0 < .06;                      // серый / белый / чёрный — без цветного оттенка
+  const h = neutral ? 210 : h0;
+  const s = neutral ? .05 : Math.max(.25, Math.min(.85, s0));
+  // слишком бледный выбор делаем темнее, иначе акцент не читается на белом
+  const l = neutral ? .30 : (l0 > .6 ? .35 : Math.max(.16, Math.min(.45, l0 || .32)));
+  const sf = x => neutral ? .05 : x;             // насыщенность производных оттенков
+  return [
+    hslToHex(h, Math.min(.9, sf(s + .1)), Math.max(.10, l * .52)),
+    hslToHex(h, sf(s), l),
+    hslToHex(h, Math.min(.9, sf(s + .05)), Math.min(.55, l + .1)),
+    hslToHex(h, sf(.45), .93),
+    hslToHex(h, sf(s), Math.max(.12, l * .66)),
+    hslToHex(h, sf(.40), .96),
+    hslToHex(h, sf(.38), .975),
+    hslToHex(h, sf(.50), .78),
+    hslToHex(h, sf(.40), .87)
+  ];
+}
+function accentPalette() {
+  if (state.accent === 'custom') return paletteFrom(state.accentHex || '#1B8A5A');
+  return (ACCENTS[state.accent] || ACCENTS.green).c;
+}
+function accentName() {
+  if (state.accent === 'custom') return 'Свой цвет';
+  return (ACCENTS[state.accent] || ACCENTS.green).name;
+}
+function applyAccent(node) {
+  const c = accentPalette();
+  for (let i = 0; i < 9; i++) node.style.setProperty('--ac' + i, c[i]);
+  return node;
+}
+
 /* ---------- Переключение шаблона ---------- */
 function bindTemplateSwitch() {
   $$('.tpl-btn').forEach(btn => {
@@ -686,6 +767,47 @@ function bindTemplateSwitch() {
       renderPreview(); saveState();
     });
   });
+}
+
+function bindAccentSwitch() {
+  const box = $('#accentSwitch');
+  if (!box) return;
+  const keys = Object.keys(ACCENTS);
+  box.innerHTML = keys.map(k => {
+    const a = ACCENTS[k];
+    return '<button type="button" class="accent-btn" data-accent="' + k + '" title="' + a.name + '" aria-label="' + a.name + '">' +
+      '<span style="background:' + a.c[2] + '"></span></button>';
+  }).join('') +
+    '<label class="accent-btn accent-btn--custom" title="Свой цвет" aria-label="Свой цвет">' +
+    '<input type="color" id="accentColor" value="' + (state.accentHex || '#1B8A5A') + '">' +
+    '<span aria-hidden="true">🎨</span></label>';
+
+  const sync = () => {
+    $$('.accent-btn', box).forEach(b => {
+      b.classList.toggle('active', !b.classList.contains('accent-btn--custom') && b.dataset.accent === state.accent);
+    });
+    const custom = $('.accent-btn--custom', box);
+    if (custom) custom.classList.toggle('active', state.accent === 'custom');
+  };
+
+  box.addEventListener('click', e => {
+    const b = e.target.closest('.accent-btn');
+    if (!b || b.classList.contains('accent-btn--custom')) return;
+    state.accent = b.dataset.accent;
+    sync(); renderPreview(); saveState();
+    toast('Цвет резюме: ' + accentName());
+  });
+
+  const picker = $('#accentColor');
+  if (picker) {
+    picker.addEventListener('input', () => {
+      state.accent = 'custom';
+      state.accentHex = picker.value.toUpperCase();
+      sync(); renderPreview(); saveState();
+    });
+    picker.addEventListener('change', () => toast('Цвет резюме: ' + state.accentHex));
+  }
+  sync();
 }
 
 /* ---------- Зум ---------- */
@@ -844,6 +966,7 @@ document.addEventListener('DOMContentLoaded', () => {
   renderSkills();
   renderLanguages();
   bindTemplateSwitch();
+  bindAccentSwitch();
   bindZoom();
   bindMobileTabs();
   bindPayment();
