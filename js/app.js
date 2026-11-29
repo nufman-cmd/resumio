@@ -728,7 +728,9 @@ async function renderShot() {
 function bindCopyGuard() {
   const zone = $('#previewScroll');
   const block = e => { e.preventDefault(); return false; };
-  ['contextmenu', 'dragstart', 'selectstart', 'copy', 'cut'].forEach(ev =>
+  // блокируем только то, что реально мешает: перетаскивание и выделение «картинкой».
+  // контекстное меню оставляем браузеру — правый клик не должен выглядеть поломкой
+  ['dragstart', 'selectstart', 'copy', 'cut'].forEach(ev =>
     zone.addEventListener(ev, block, true)
   );
   // В предпросмотре лежит картинка: если человек пытается скопировать текст,
@@ -742,7 +744,6 @@ function bindCopyGuard() {
   };
   zone.addEventListener('copy', hint, true);
   zone.addEventListener('cut', hint, true);
-  zone.addEventListener('contextmenu', hint, true);
   // зона получает фокус по клику, иначе Ctrl+A/C в ней приходят с target=body
   zone.setAttribute('tabindex', '-1');
   zone.style.outline = 'none';
