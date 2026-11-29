@@ -39,6 +39,7 @@ ENDPOINTS = {
     "companies",
     "educational_institutions",
     "skill_set",
+    "areas",
 }
 
 # text: буквы/цифры (кириллица и латиница), пробелы и безобидная пунктуация
@@ -266,6 +267,10 @@ def fetch_hh(endpoint: str, text: str) -> list[dict]:
             items.append({"text": value.strip()[:200]})
         if len(items) >= ITEMS_LIMIT:
             break
+    # города: сначала те, что начинаются с введённого, потом остальные
+    if endpoint == "areas":
+        low = text.casefold()
+        items.sort(key=lambda it: 0 if it["text"].casefold().startswith(low) else 1)
     return items
 
 

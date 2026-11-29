@@ -178,4 +178,13 @@ CSS — блок «Подсказки» в конце `css/builder.css`. Пан�
 - статика: `/server.py`, `/SESSION_NOTES.md`, `/data/...`, `/.git/config`, `/%2e%2e/server.py` → 404; `/app.html`, `js`, `css`, `vendor` → 200;
 - PDF после правок: файл 126 КБ, текстового слоя нет, тост «PDF готов».
 
+## Защита предпросмотра и города (29.11, вечер)
+- Аварийный fallback `paper.innerHTML = resumeHTML` убран: при сбое html2canvas в DOM больше не попадает текст резюме, только сообщение `.paper-fail`.
+- Добавлен второй заход рендера (scale 1, useCORS false) — для Safari и слабых устройств.
+- CSS: `user-select:none !important` на `#previewScroll` и всех потомках, `::selection` прозрачный, `#paper{pointer-events:none}`, `-webkit-touch-callout:none`.
+- JS: копирование/выделение/правый клик блокируются в зоне предпросмотра; Ctrl/Cmd+A/C/X блокируются вне полей ввода.
+- Проверено: `#paper` = только `IMG.rs-shot` (1588 px), `innerText` зоны 0 символов, выделение 0 символов, `bodyHasName` false, Ctrl+A перехвачен, PDF 105 КБ без текстового слоя.
+- Города: `/api/suggest/areas?text=...` (hh `suggests/areas`, кэш, сортировка «начинается с введённого» первой). Поле `#city` → datalist: «мос» → Москва, Московская область, Подольск…; «санкт» → Санкт-Петербург.
+- Версии ассетов подняты до `?v=6` (app.js, autocomplete.js, builder.css).
+
 Осталось: приёмка защиты от копирования на реальных устройствах (iOS Safari, Android Chrome, Mac), деплой на арендованный сервер (nginx + systemd, HTTPS), наполнение справочника.

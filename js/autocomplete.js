@@ -71,7 +71,8 @@
     ['[data-exp="position"]', 'positions'],
     ['[data-exp="company"]', 'companies'],
     ['[data-edu="school"]', 'educational_institutions'],
-    ['#skillInput', 'skill_set']
+    ['#skillInput', 'skill_set'],
+    ['#city', 'areas']
   ];
 
   /* ---- даты: текстовый ввод + календарь по клику на иконку ---- */

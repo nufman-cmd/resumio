@@ -319,14 +319,24 @@ body.builder{background:#EDF3EF;overflow:hidden}
 .hint-search-note:empty{display:none}
 
 /* ---------- Защита предпросмотра от копирования ---------- */
-#previewScroll{-webkit-touch-callout:none}
+#previewScroll, #previewScroll *{
+  -webkit-touch-callout:none;
+  -webkit-user-select:none!important;user-select:none!important;
+}
+#previewScroll ::selection{background:transparent!important;color:inherit!important}
+#previewScroll ::-moz-selection{background:transparent!important;color:inherit!important}
 #paper{
   user-select:none;-webkit-user-select:none;-moz-user-select:none;-ms-user-select:none;
   -webkit-touch-callout:none;
+  pointer-events:none;
 }
 #paper img.rs-shot{
   display:block;width:100%;height:auto;pointer-events:none;
   -webkit-user-drag:none;user-select:none;
+}
+.paper-fail{
+  min-height:320px;display:flex;align-items:center;justify-content:center;text-align:center;
+  color:#8FA9A0;font-size:14px;line-height:1.55;padding:24px;
 }
 .paper-loading{
   min-height:1122px;display:flex;align-items:center;justify-content:center;

@@ -594,6 +594,28 @@ function scheduleShot() {
   shotTimer = setTimeout(renderShot, 420);
 }
 
+async function shotWith(scale, useCORS, node) {
+  const worker = html2pdf().set({
+    html2canvas: { scale, useCORS, backgroundColor: '#ffffff', logging: false }
+  }).from(node);
+  await worker.toCanvas();
+  return worker.get('canvas');
+}
+
+function setShot(canvas) {
+  const paper = $('#paper');
+  let img = paper.querySelector('img.rs-shot');
+  if (!img) {
+    paper.innerHTML = '';
+    img = document.createElement('img');
+    img.className = 'rs-shot';
+    img.alt = 'Предпросмотр резюме';
+    img.draggable = false;
+    paper.appendChild(img);
+  }
+  img.src = canvas.toDataURL('image/jpeg', 0.96);
+}
+
 async function renderShot() {
   if (shotBusy) { shotAgain = true; return; }
   if (!window.html2pdf || !resumeHTML) return;
@@ -607,27 +629,21 @@ async function renderShot() {
   holder.appendChild(node);
   document.body.appendChild(holder);
   try {
-    const scale = window.innerWidth < 700 ? 1.6 : 2;
-    const worker = html2pdf().set({
-      html2canvas: { scale, useCORS: true, backgroundColor: '#ffffff', logging: false }
-    }).from(node);
-    await worker.toCanvas();
-    const canvas = await worker.get('canvas');
-    let img = paper.querySelector('img.rs-shot');
-    if (!img) {
-      paper.innerHTML = '';
-      img = document.createElement('img');
-      img.className = 'rs-shot';
-      img.alt = 'Предпросмотр резюме';
-      img.draggable = false;
-      paper.appendChild(img);
+    let canvas;
+    try {
+      canvas = await shotWith(window.innerWidth < 700 ? 1.6 : 2, true, node);
+    } catch (first) {
+      // второй заход с более простыми настройками (Safari, слабые устройства)
+      console.warn('shot retry', first);
+      canvas = await shotWith(1, false, node);
     }
-    img.src = canvas.toDataURL('image/jpeg', 0.96);
+    setShot(canvas);
     scroller.scrollTop = scrollTop;
   } catch (err) {
     console.error('shot', err);
-    // аварийный режим: показываем HTML, но выделение всё равно запрещено
-    paper.innerHTML = resumeHTML;
+    // Никакого текста резюме в DOM: только сообщение.
+    paper.innerHTML = '<div class="paper-fail">Не удалось построить предпросмотр в этом браузере.<br>' +
+      'Скачайте PDF — резюме соберётся при экспорте.</div>';
   } finally {
     holder.remove();
     shotBusy = false;
@@ -642,6 +658,15 @@ function bindCopyGuard() {
   ['contextmenu', 'dragstart', 'selectstart', 'copy', 'cut'].forEach(ev =>
     zone.addEventListener(ev, block, true)
   );
+  // Ctrl/Cmd+A, C, X не должны вытаскивать текст резюме; полям формы не мешаем
+  document.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const k = String(e.key || '').toLowerCase();
+    if (k !== 'a' && k !== 'c' && k !== 'x') return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    e.preventDefault();
+  }, true);
 }
 
 /* ---------- Переключение шаблона ---------- */
