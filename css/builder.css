@@ -122,7 +122,22 @@ body.builder{background:var(--ui-soft);overflow:hidden}
 .zoom-btn:hover{border-color:var(--g400)}
 #zoomLabel{min-width:38px;text-align:center;font-weight:700}
 .preview-scroll{flex:1;overflow:auto;padding:28px;display:flex;justify-content:center;align-items:flex-start}
-.paper-wrap{--zoom:0.85;transform:scale(var(--zoom));transform-origin:top center;transition:transform .15s;flex-shrink:0}
+.paper-wrap{--zoom:0.85;position:relative;transform:scale(var(--zoom));transform-origin:top center;transition:transform .15s;flex-shrink:0}
+
+/* ---------- Водяной знак бесплатного предпросмотра ---------- */
+.paper-wm{
+  position:absolute;inset:0;z-index:4;pointer-events:none;overflow:hidden;
+}
+.paper-wm-tile{
+  position:absolute;inset:-45% -25%;
+  display:flex;flex-direction:column;justify-content:space-around;align-items:center;
+  transform:rotate(-27deg);
+}
+.paper-wm span{
+  font:800 24px/1 'Manrope',system-ui,sans-serif;letter-spacing:.22em;
+  color:rgba(27,43,36,.12);white-space:nowrap;text-transform:uppercase;
+}
+.paper-wm[hidden]{display:none}
 
 /* ========== Лист A4 ========== */
 .paper{

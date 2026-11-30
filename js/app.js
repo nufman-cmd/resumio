@@ -60,6 +60,13 @@ function hasAccess() {
 }
 function grantAccess() {
   try { localStorage.setItem(ACCESS_KEY, String(Date.now())); } catch {}
+  syncWatermark();
+}
+
+/* Водяной знак остаётся только у бесплатного предпросмотра */
+function syncWatermark() {
+  const wm = document.getElementById('paperWm');
+  if (wm) wm.hidden = hasAccess();
 }
 
 /* ---------- Сохранение / загрузка ---------- */
@@ -1658,6 +1665,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindPayment();
   bindCopyGuard();
   setupCropperEvents();
+  syncWatermark();
   renderPreview();
 
   $('#addExp').addEventListener('click', () => {
