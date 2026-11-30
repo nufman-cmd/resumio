@@ -1103,7 +1103,7 @@ function bindCopyGuard() {
     const now = Date.now();
     if (now - lastHint < 4000) return;
     lastHint = now;
-    toast('Предпросмотр — картинка. Текст резюме берётся кнопкой «Копировать текст»');
+    toast('Это предпросмотр. Готовое резюме в PDF — по кнопке «Скачать готовое резюме»');
   };
   zone.addEventListener('copy', hint, true);
   zone.addEventListener('cut', hint, true);
@@ -1129,120 +1129,18 @@ function bindCopyGuard() {
     if (k === 'c') hint();
     e.preventDefault();
   }, true);
-}
 
-/* ---------- Копирование текста резюме ----------
-   Пользователь должен иметь возможность забрать свой текст до оплаты PDF:
-   вставляем в hh.ru, Word, письмо. Предпросмотр — картинка, поэтому
-   текст собираем из данных, а не из DOM. */
-function resumeToText() {
-  const d = buildData();
-  /* buildData подставляет «Ваше имя» для предпросмотра — в тексте заглушке не место */
-  const fioReal = d.fio === 'Ваше имя' ? '' : d.fio;
-  const contacts = contactItems(d).concat(hhItems(d));
-  const nothing = !fioReal && !d.p.position && !d.exp.length && !d.edu.length &&
-    !d.skills.length && !d.about && !d.extra && !d.langs.length && !contacts.length;
-  if (nothing) return '';
-  const L = [];
-  const add = (...xs) => xs.forEach(x => { if (x !== '' && x != null) L.push(x); });
-  const sec = t => L.push('', t);
-
-  add(fioReal, d.p.position);
-
-  const head = contactItems(d).concat(hhItems(d));
-  if (head.length) {
-    L.push('');
-    head.forEach(c => L.push(c.label + ': ' + c.value));
-  }
-
-  if (d.about) { sec('О СЕБЕ'); add(d.about); }
-
-  if (d.exp.length) {
-    sec('ОПЫТ РАБОТЫ');
-    d.exp.forEach(e => {
-      const title = [e.position, e.company].filter(Boolean).join(' — ');
-      const per = period(e.start, e.end, e.current);
-      const duties = (e.duties || '').split('\n').map(s => s.trim()).filter(Boolean);
-      if (!title && !per && !duties.length) return;
-      L.push('');
-      add(title, per);
-      duties.forEach(s => L.push('• ' + s));
-    });
-  }
-
-  if (d.edu.length) {
-    sec('ОБРАЗОВАНИЕ');
-    d.edu.forEach(e => {
-      const title = [e.school, e.specialty].filter(Boolean).join(' — ');
-      const per = period(e.start, e.end, false, true);
-      if (!title && !per) return;
-      L.push('');
-      add(title, per);
-    });
-  }
-
-  if (d.skills.length) { sec('НАВЫКИ'); add(d.skills.join(', ')); }
-
-  const langs = d.langs.filter(l => l.lang).map(l => l.level ? l.lang + ' — ' + l.level : l.lang);
-  if (langs.length) { sec('ЯЗЫКИ'); add(langs.join(', ')); }
-
-  if (d.extra) { sec('ДОПОЛНИТЕЛЬНО'); add(d.extra); }
-
-  return L.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-}
-
-async function copyText(text) {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch (err) { /* падаем в запасной путь */ }
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0';
-    document.body.appendChild(ta);
-    ta.select();
-    ta.setSelectionRange(0, text.length);
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return ok;
-  } catch (err) { return false; }
-}
-
-function bindCopyButton() {
-  const run = async (btn, label) => {
-    if (btn.dataset.busy === '1') return;
-    btn.dataset.busy = '1';
-    try {
-      let text = '';
-      try { text = resumeToText(); } catch (err) { console.warn('copy text', err); }
-      if (!text || text.replace(/\s/g, '').length < 3) {
-        toast('Сначала заполните имя и должность — тогда текст будет что копировать');
-        return;
-      }
-      let ok = false;
-      try { ok = await copyText(text); } catch (err) { ok = false; }
-      if (ok) {
-        btn.classList.add('is-done');
-        btn.textContent = 'Скопировано';
-        clearTimeout(btn._labelTimer);
-        btn._labelTimer = setTimeout(() => { btn.classList.remove('is-done'); btn.textContent = label; }, 2200);
-        toast('Текст резюме в буфере — вставьте в hh.ru, Word или письмо');
-      } else {
-        toast('Браузер не дал доступ к буферу обмена — попробуйте ещё раз', true);
-      }
-    } finally {
-      btn.dataset.busy = '';
-    }
-  };
-  const btn = $('#copyResume');
-  if (btn) btn.addEventListener('click', () => run(btn, 'Копировать текст'));
-  /* копирование прямо из окна оплаты: забрать текст можно, не заплатив за PDF */
-  const modalBtn = $('#copyInModal');
-  if (modalBtn) modalBtn.addEventListener('click', () => run(modalBtn, 'Скопировать текст — бесплатно'));
+  /* Сохранить страницу (Ctrl+S) и исходный код (Ctrl+U) — тоже мимо:
+     готовый документ выдаётся только кнопкой скачивания. */
+  document.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const k = String(e.key || '').toLowerCase();
+    if (k !== 's' && k !== 'u') return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    e.preventDefault();
+    toast('Готовое резюме скачивается кнопкой «Скачать готовое резюме · 99 ₽»');
+  }, true);
 }
 
 /* ---------- Цветовые схемы резюме ----------
@@ -1759,7 +1657,6 @@ document.addEventListener('DOMContentLoaded', () => {
   bindMobileTabs();
   bindPayment();
   bindCopyGuard();
-  bindCopyButton();
   setupCropperEvents();
   renderPreview();
 
