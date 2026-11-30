@@ -14,7 +14,7 @@
   var host = location.hostname;
   var isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1' ||
                 host === '' || location.protocol === 'file:';
-  var PROD_API = 'https://resumio.onrender.com/api/suggest';
+  var PROD_API = 'https://resumio-api-q695.onrender.com/api/suggest';
 
   window.RESUMIO_HH = {
     enabled: true,
