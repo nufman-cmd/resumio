@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: resumio-api
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "python server.py --host 0.0.0.0 --port $PORT --trust-proxy"
+    healthCheckPath: /api/health
+    envVars:
+      - key: RESUMIO_CORS_ORIGINS
+        value: https://nufman-cmd.github.io
+      - key: PYTHON_VERSION
+        value: "3.12.7"

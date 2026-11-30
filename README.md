@@ -1,7 +1,9 @@
 # Резюмио — конструктор резюме с оплатой за скачивание
 
+**Живая версия:** https://nufman-cmd.github.io/resumio/ — статика на GitHub Pages, автодеплой при push в `master`.
+
 Статический сайт: конструктор резюме с живым предпросмотром, тремя шаблонами и экспортом в PDF.
-Данные пользователя не покидают браузер (localStorage), сервер не нужен.
+Данные пользователя не покидают браузер (localStorage), сервер нужен только для подсказок hh.ru.
 
 ## Структура
 
@@ -68,9 +70,11 @@ const PAYMENT = {
 
 ## Деплой (бесплатно)
 
-- **Cloudflare Pages**: загрузить папку, домен прикручивается в панели.
-- **GitHub Pages**: залить в репозиторий, включить Pages.
-- **Netlify**: drag & drop папки.
+- **GitHub Pages** — уже включён: ветка `master`, корень репозитория, адрес `https://nufman-cmd.github.io/resumio/`.
+- **Бэкенд подсказок** — Render, свободный тариф, конфигурация в `render.yaml`
+  (`healthCheckPath: /api/health`, `RESUMIO_CORS_ORIGINS`, `--trust-proxy`).
+  После создания сервиса адрес вписать в `js/config.js` → `PROD_API`.
+- **Cloudflare Pages**, **Netlify** — альтернативы статике.
 
 Для РФ-аудитории лучше Cloudflare Pages или российский хостинг (Beget, Timeweb) —
 Google Fonts в РФ иногда подтормаживают, при желании шрифт Manrope можно положить локально.
