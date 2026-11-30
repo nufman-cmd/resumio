@@ -72,5 +72,5 @@ Disallow: /api/
 # Чистые URL для Яндекса (без меток)
 Clean-param: utm_source&utm_medium&utm_campaign&utm_term&utm_content&yclid&gclid&from /
 
-Sitemap: https://resumio.ru/sitemap.xml
-Host: https://resumio.ru
+Sitemap: https://rezumio.ru/sitemap.xml
+Host: https://rezumio.ru

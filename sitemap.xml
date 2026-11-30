@@ -2,12 +2,12 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
-    <loc>https://resumio.ru/</loc>
+    <loc>https://rezumio.ru/</loc>
     <lastmod>2026-11-29</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <image:image>
-      <image:loc>https://resumio.ru/assets/og.png</image:loc>
+      <image:loc>https://rezumio.ru/assets/og.png</image:loc>
       <image:title>Резюмио — конструктор резюме с живым предпросмотром</image:title>
     </image:image>
   </url>
