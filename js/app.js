@@ -61,12 +61,160 @@ function hasAccess() {
 function grantAccess() {
   try { localStorage.setItem(ACCESS_KEY, String(Date.now())); } catch {}
   syncWatermark();
+  syncDownloadUI();
 }
+
+/* Открыть окно оплаты можно и из кнопки Word */
+let paywallOpen = null;
 
 /* Водяной знак остаётся только у бесплатного предпросмотра */
 function syncWatermark() {
   const wm = document.getElementById('paperWm');
   if (wm) wm.hidden = hasAccess();
+}
+
+/* ---------- Доступ к результату: PDF + Word после оплаты ---------- */
+const TOKEN_KEY = 'rezumeio_token_v1';
+
+function accessToken() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TOKEN_KEY) || 'null');
+    if (raw && raw.token && raw.expires_at * 1000 > Date.now()) return raw;
+  } catch (e) {}
+  return null;
+}
+
+function saveAccessToken(orderId, token, expiresAt) {
+  try {
+    localStorage.setItem(TOKEN_KEY, JSON.stringify({
+      order_id: String(orderId || ''),
+      token: String(token || ''),
+      expires_at: Number(expiresAt || 0)
+    }));
+  } catch (e) {}
+}
+
+/* Кнопка Word появляется только когда результат оплачен */
+function syncDownloadUI() {
+  const ok = hasAccess();
+  ['docxBtn', 'docxBtn2'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.hidden = !ok;
+  });
+  const d1 = document.getElementById('downloadBtn');
+  if (d1) d1.textContent = ok ? 'Скачать PDF' : 'Скачать PDF · 99 ₽';
+  const d2 = document.getElementById('downloadBtn2');
+  if (d2) d2.textContent = ok ? 'Скачать PDF' : 'Скачать готовое резюме · 99 ₽';
+}
+
+/* Вернулись с оплаты? Спрашиваем статус заказа и открываем доступ */
+async function checkPendingOrder(isManual) {
+  let orderId = '';
+  try { orderId = localStorage.getItem(ORDER_KEY) || ''; } catch (e) {}
+  if (!orderId || (!isManual && hasAccess())) return false;
+  try {
+    const res = await fetch(payEndpoint('/pay/status?order=' + encodeURIComponent(orderId)),
+                            { cache: 'no-store' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (data && data.status === 'paid') {
+      saveAccessToken(orderId, data.access_token, data.expires_at);
+      grantAccess();
+      syncDownloadUI();
+      if (isManual) toast('Оплата найдена — доступ открыт');
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+/* Данные для серверных форматов (Word) */
+function resumePayload() {
+  const p = state.personal;
+  return {
+    fio: [p.lastName, p.firstName, p.middleName].filter(Boolean).join(' ').trim(),
+    position: p.position || '',
+    city: p.city || '',
+    phone: p.phone || '',
+    email: p.email || '',
+    about: state.about || '',
+    exp: (state.experience || []).map(e => ({
+      position: e.position || '', company: e.company || '',
+      start: e.start || '', end: e.end || '', current: !!e.current,
+      duties: e.duties || ''
+    })),
+    edu: (state.education || []).map(e => ({
+      school: e.school || '', specialty: e.specialty || '',
+      start: e.start || '', end: e.end || ''
+    })),
+    langs: (state.languages || []).map(l => ({ lang: l.lang || '', level: l.level || '' })),
+    skills: (state.skills || []).slice(),
+    extra: state.extra || ''
+  };
+}
+
+async function downloadDOCX() {
+  if (!validate()) return;
+  let tok = accessToken();
+  if (!tok && !hasAccess()) await checkPendingOrder(true);
+  tok = accessToken();
+  if (!tok && !hasAccess()) {
+    if (typeof paywallOpen === 'function') paywallOpen(null);
+    return;
+  }
+
+  const btn = document.getElementById('docxBtn2') || document.getElementById('docxBtn');
+  const oldText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Готовим Word…'; }
+
+  const body = {
+    resume: resumePayload(),
+    accent: (accentPalette() || [])[1] || '',
+    template: state.template
+  };
+  if (tok) {
+    body.order_id = tok.order_id;
+    body.access_token = tok.token;
+    body.expires_at = tok.expires_at;
+  }
+
+  try {
+    const res = await fetch(payEndpoint('/export/docx'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (res.status === 402) {
+      toast('Доступ к Word откроется после оплаты', true);
+      if (typeof paywallOpen === 'function') paywallOpen(null);
+      return;
+    }
+    if (res.status === 503) {
+      const info = await res.json().catch(() => ({}));
+      toast('Word временно недоступен. Напишите на ' + (info.support || 'support@rezumio.ru'), true);
+      return;
+    }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+
+    const blob = await res.blob();
+    const fio = [state.personal.lastName, state.personal.firstName].filter(Boolean).join('_');
+    const name = 'Резюме' + (fio ? '_' + fio.replace(/\s+/g, '_') : '') + '.docx';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('Word готов — откройте в Word, LibreOffice или Google Документах');
+  } catch (err) {
+    console.error(err);
+    toast('Не удалось подготовить Word. Попробуйте ещё раз.', true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = oldText; }
+    syncDownloadUI();
+  }
 }
 
 /* ---------- Сохранение / загрузка ---------- */
@@ -1554,6 +1702,7 @@ function bindPayment() {
     if (lastFocused && lastFocused.focus) lastFocused.focus();
     lastFocused = null;
   };
+  paywallOpen = open;
 
   const startDownload = (e) => {
     if (hasAccess()) { generatePDF(); return; }
@@ -1666,7 +1815,14 @@ document.addEventListener('DOMContentLoaded', () => {
   bindCopyGuard();
   setupCropperEvents();
   syncWatermark();
+  syncDownloadUI();
+  checkPendingOrder(false);
   renderPreview();
+
+  const docx1 = $('#docxBtn');
+  if (docx1) docx1.addEventListener('click', downloadDOCX);
+  const docx2 = $('#docxBtn2');
+  if (docx2) docx2.addEventListener('click', downloadDOCX);
 
   $('#addExp').addEventListener('click', () => {
     state.experience.push({ company:'', position:'', start:'', end:'', current:false, duties:'' });

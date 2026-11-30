@@ -38,6 +38,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
+import docx_export
+
 # --- белый список подсказок: всё остальное отклоняем -------------------------
 ENDPOINTS = {
     "positions",
@@ -93,6 +95,7 @@ PAY_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PAY_CREATE_BODY_LIMIT = 16 * 1024
 PAY_WEBHOOK_BODY_LIMIT = 1024 * 1024
 PAY_TOKEN_TTL = 24 * 3600  # доступ к результату живёт 24 часа
+DOCX_BODY_LIMIT = 256 * 1024  # резюме в JSON — с большим запасом
 PAY_PRODUCT_NAME = "Резюме PDF"
 # Публичный демо-ключ и хост из docs/payments-prodamus.md — только для проверки
 # интеграции, реальные платежи через них не проходят.
@@ -424,6 +427,7 @@ IP_LIMIT: RateLimiter | None = None
 GLOBAL_LIMIT: RateLimiter | None = None
 ORDERS: OrderStore | None = None
 PAY_LIMIT: RateLimiter | None = None
+DOCX_LIMIT: RateLimiter | None = None
 FLIGHT: dict[str, threading.Lock] = {}
 FLIGHT_GUARD = threading.Lock()
 
@@ -514,6 +518,24 @@ def make_access_token(order_id: str, expires_at: int) -> str:
         return ""
     message = f"{order_id}{expires_at}".encode("utf-8")
     return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+def verify_access_token(order_id: str, expires_at: int, token: str) -> bool:
+    """Проверяет токен доступа к результату, выданный после оплаты.
+
+    Токен привязан к заказу и сроку: подделать без секрета нельзя,
+    перенести на другой заказ — тоже.
+    """
+    if not order_id or not token:
+        return False
+    if not PAY_ORDER_RE.match(order_id):
+        return False
+    if expires_at < int(time.time()):
+        return False
+    expected = make_access_token(order_id, expires_at)
+    if not expected:
+        return False
+    return hmac.compare_digest(expected, token.strip().lower())
 
 
 def flight_lock(key: str) -> threading.Lock:
@@ -675,6 +697,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/pay/prodamus/webhook":
                 self.handle_pay_webhook()
                 return
+            if path == "/api/export/docx":
+                self.handle_export_docx()
+                return
             # Тело неизвестного POST не читаем — закрываем соединение,
             # чтобы не рассинхронизировать keep-alive.
             self.close_connection = True
@@ -731,6 +756,94 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+
+    # -- экспорт в Word (.docx) --------------------------------------------
+    def handle_export_docx(self) -> None:
+        """Отдаёт резюме файлом Word: текст в нём настоящий, его читают ATS.
+
+        Файл закрыт оплатой. Бесплатно он отдаётся только локальным
+        запросам с 127.0.0.1 (разработка и тесты). Пока платёжный ключ
+        не настроен, публичные запросы получают 503: бесплатный доступ
+        в проде не выдаём никогда.
+        """
+        if DOCX_LIMIT is None:
+            self.send_json(503, {"error": "export unavailable"})
+            return
+        ip = self.client_ip()
+        allowed, retry_after = DOCX_LIMIT.allow(ip)
+        if not allowed:
+            self.send_json(429, {"error": "too many requests"}, {"Retry-After": str(retry_after)})
+            return
+
+        body = self.read_request_body(DOCX_BODY_LIMIT)
+        if body is None:
+            return
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            self.send_json(400, {"error": "bad json"})
+            return
+        if not isinstance(data, dict):
+            self.send_json(400, {"error": "bad json"})
+            return
+        resume = data.get("resume")
+        if not isinstance(resume, dict):
+            self.send_json(400, {"error": "resume required"})
+            return
+
+        pay_host, _, _ = prodamus_credentials()
+        # Локальность определяем по адресу TCP-соединения, а не по
+        # X-Forwarded-For: заголовок подделывается и не годится для доступа.
+        peer = (self.client_address[0] if self.client_address else "")[:64]
+        local_request = peer in ("127.0.0.1", "::1", "localhost")
+        if not local_request:
+            if not pay_host:
+                self.send_json(503, {"error": "payment_unavailable",
+                                     "support": "support@rezumio.ru"})
+                log(f"[docx] 503 payment_not_configured ip={ip}")
+                return
+            order_id = data.get("order_id")
+            token = data.get("access_token")
+            try:
+                expires_at = int(data.get("expires_at") or 0)
+            except (TypeError, ValueError):
+                expires_at = 0
+            if not (isinstance(order_id, str) and isinstance(token, str)
+                    and verify_access_token(order_id, expires_at, token)):
+                self.send_json(402, {"error": "payment_required"})
+                log(f"[docx] 402 ip={ip}")
+                return
+
+        try:
+            payload = docx_export.build_docx(resume, str(data.get("accent") or ""))
+        except Exception:  # noqa: BLE001 — битый JSON не должен ронять сервер
+            log("[docx] " + traceback.format_exc(limit=2).replace("\n", " | "))
+            self.send_json(500, {"error": "export failed"})
+            return
+
+        filename = docx_export.safe_filename(str(resume.get("fio") or ""))
+        self.send_file(
+            200, payload,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            filename,
+        )
+        log(f"[docx] ok ip={ip} bytes={len(payload)}")
+
+    def send_file(self, code: int, payload: bytes, content_type: str, filename: str) -> None:
+        self.send_response(code)
+        self.send_security_headers()
+        self.send_cors_headers()
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header(
+            "Content-Disposition",
+            'attachment; filename="resume.docx"; filename*=UTF-8\'\''
+            + quote(filename, safe=""),
+        )
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
 
     # -- оплата: создание заказа ------------------------------------------
     def handle_pay_create(self) -> None:
@@ -1048,7 +1161,7 @@ def cleanup_old_logs(root: str, days: int) -> None:
 
 
 def main() -> None:
-    global CACHE, IP_LIMIT, GLOBAL_LIMIT, ORDERS, PAY_LIMIT
+    global CACHE, IP_LIMIT, GLOBAL_LIMIT, ORDERS, PAY_LIMIT, DOCX_LIMIT
     parser = argparse.ArgumentParser(description="Резюмио: статика + прокси подсказок hh.ru")
     parser.add_argument("--host", default=os.environ.get("RESUMIO_HOST", CFG.host))
     parser.add_argument("--port", type=int, default=int(os.environ.get("RESUMIO_PORT", CFG.port)))
@@ -1101,6 +1214,7 @@ def main() -> None:
     GLOBAL_LIMIT = RateLimiter(CFG.rate_global)
     ORDERS = OrderStore(CFG.orders_db)
     PAY_LIMIT = RateLimiter(args.pay_rate_ip)
+    DOCX_LIMIT = RateLimiter(20, 60)
 
     server = ThreadingHTTPServer((CFG.host, CFG.port), Handler)
     server.daemon_threads = True
