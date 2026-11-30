@@ -1,0 +1,37 @@
+name: Keep-alive
+
+# Render free засыпает после 15 минут тишины, и первый запрос после сна
+# висит ~15 секунд. Пингуем /api/health каждые 5 минут, чтобы сервис
+# оставался тёплым. Если GitHub задерживает запуск, трёх попыток хватает.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Ping Render backend
+        run: |
+          URL="https://resumio-api-q695.onrender.com/api/health"
+          for attempt in 1 2 3; do
+            code=$(curl -s -o /tmp/health.json -w '%{http_code}' --max-time 120 "$URL" || true)
+            echo "attempt $attempt -> HTTP $code"
+            if [ "$code" = "200" ]; then
+              cat /tmp/health.json
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "keep-alive failed: backend did not answer 200"
+          exit 1
