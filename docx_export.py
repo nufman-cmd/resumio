@@ -226,7 +226,7 @@ def _document_xml(r: dict, accent: str) -> str:
                 head += _run("  ·  ", size=22, color=muted) + _run(e["company"], size=22, color=ink)
             period = _period(e["start"], e["end"], e["current"])
             if period:
-                head += _tab() + _run(period, size=19, color=muted)
+                head += _run(" ", size=19, color=muted) + _tab() + _run(period, size=19, color=muted)
             parts.append(_para(head, after=60, tabs=True, keep_next=True))
             if e["duties"]:
                 parts.append(_bullets(e["duties"], color=muted))
@@ -239,7 +239,7 @@ def _document_xml(r: dict, accent: str) -> str:
             head = _run(e["school"] or "—", bold=True, size=22, color=ink)
             period = _period(e["start"], e["end"], False)
             if period:
-                head += _tab() + _run(period, size=19, color=muted)
+                head += _run(" ", size=19, color=muted) + _tab() + _run(period, size=19, color=muted)
             parts.append(_para(head, after=30, tabs=True, keep_next=bool(e["specialty"])))
             if e["specialty"]:
                 parts.append(_para(_run(e["specialty"], size=21, color=muted), after=90))

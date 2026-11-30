@@ -420,6 +420,11 @@ class Config:
     orders_db = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "orders.json")
     pay_rate_ip = 10
 
+    # Бесплатная выдача Word только в разработке: включается явно
+    # (--dev или RESUME_DEV=1). По адресу запроса не определяем —
+    # на Render все запросы приходят с внутреннего 127.0.0.1.
+    dev = False
+
 
 CFG = Config()
 CACHE: SuggestCache | None = None
@@ -795,7 +800,10 @@ class Handler(BaseHTTPRequestHandler):
         # Локальность определяем по адресу TCP-соединения, а не по
         # X-Forwarded-For: заголовок подделывается и не годится для доступа.
         peer = (self.client_address[0] if self.client_address else "")[:64]
-        local_request = peer in ("127.0.0.1", "::1", "localhost")
+        # На Render приложение слушает за внутренним прокси, поэтому адрес
+        # TCP-соединения у внешних запросов тоже 127.0.0.1. Бесплатную выдачу
+        # разрешаем только при явно включённом режиме разработки.
+        local_request = bool(getattr(CFG, "dev", False)) and peer in ("127.0.0.1", "::1", "localhost")
         if not local_request:
             if not pay_host:
                 self.send_json(503, {"error": "payment_unavailable",
@@ -1163,6 +1171,8 @@ def cleanup_old_logs(root: str, days: int) -> None:
 def main() -> None:
     global CACHE, IP_LIMIT, GLOBAL_LIMIT, ORDERS, PAY_LIMIT, DOCX_LIMIT
     parser = argparse.ArgumentParser(description="Резюмио: статика + прокси подсказок hh.ru")
+    parser.add_argument("--dev", action="store_true",
+                        help="разрешить бесплатный экспорт Word с 127.0.0.1 (только для разработки)")
     parser.add_argument("--host", default=os.environ.get("RESUMIO_HOST", CFG.host))
     parser.add_argument("--port", type=int, default=int(os.environ.get("RESUMIO_PORT", CFG.port)))
     parser.add_argument("--root", default=os.environ.get("RESUMIO_ROOT", os.path.dirname(os.path.abspath(__file__))))
@@ -1190,6 +1200,7 @@ def main() -> None:
     parser.add_argument("--pay-rate-ip", type=int, default=int(os.environ.get("PAY_RATE_IP", CFG.pay_rate_ip)), help="лимит создания платежей с одного IP в минуту")
 
     args = parser.parse_args()
+    CFG.dev = bool(args.dev) or os.environ.get("RESUME_DEV", "").strip().lower() in ("1", "true", "yes", "on")
     CFG.host, CFG.port, CFG.root = args.host, args.port, args.root
     CFG.db, CFG.ttl_days = args.db, args.ttl_days
     CFG.max_entries, CFG.contact = args.max_entries, args.contact.strip()
