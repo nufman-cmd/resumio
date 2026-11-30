@@ -229,6 +229,7 @@ class Config:
     rate_ip = 120
     rate_global = 200
     trust_proxy = False
+    cors_origins = ""
 
 
 CFG = Config()
@@ -311,10 +312,30 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
 
+    def send_cors_headers(self) -> None:
+        """CORS для раздельного хостинга: статика на Pages, API на Render.
+
+        Список разрешённых origin задаётся через RESUMIO_CORS_ORIGINS (через запятую).
+        Пусто — заголовок не отправляется (локальная работа и same-origin деплой).
+        """
+        allowed = CFG.cors_origins.strip()
+        if not allowed:
+            return
+        self.send_header("Vary", "Origin")
+        if allowed == "*":
+            self.send_header("Access-Control-Allow-Origin", "*")
+            return
+        origin = (self.headers.get("Origin") or "").rstrip("/")
+        for item in allowed.split(","):
+            if item.strip().rstrip("/") == origin and origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                return
+
     def send_json(self, code: int, payload: dict, headers: dict | None = None) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_security_headers()
+        self.send_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -397,6 +418,7 @@ class Handler(BaseHTTPRequestHandler):
 
         self.send_response(200)
         self.send_security_headers()
+        self.send_cors_headers()
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         if ext == ".html":
@@ -525,6 +547,7 @@ def main() -> None:
     parser.add_argument("--rate-ip", type=int, default=int(os.environ.get("RESUMIO_RATE_IP", CFG.rate_ip)))
     parser.add_argument("--rate-global", type=int, default=int(os.environ.get("RESUMIO_RATE_GLOBAL", CFG.rate_global)))
     parser.add_argument("--trust-proxy", action="store_true", help="брать IP из X-Forwarded-For")
+    parser.add_argument("--cors-origins", default=os.environ.get("RESUMIO_CORS_ORIGINS", CFG.cors_origins), help="разрешённые Origin через запятую, или * (для раздельного хостинга)")
     parser.add_argument("--log-retention-days", type=int, default=int(os.environ.get("RESUMIO_LOG_RETENTION_DAYS", "30")), help="срок хранения журналов, дней")
 
     args = parser.parse_args()
@@ -533,7 +556,8 @@ def main() -> None:
     CFG.max_entries, CFG.contact = args.max_entries, args.contact.strip()
     CFG.offline, CFG.hh_base = args.offline, args.hh_base
     CFG.rate_ip, CFG.rate_global = args.rate_ip, args.rate_global
-    CFG.trust_proxy = args.trust_proxy
+    CFG.trust_proxy = args.trust_proxy or os.environ.get("RESUMIO_TRUST_PROXY", "").strip().lower() in ("1", "true", "yes", "on")
+    CFG.cors_origins = args.cors_origins
 
     cleanup_old_logs(CFG.root, args.log_retention_days)
 
