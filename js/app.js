@@ -5,17 +5,20 @@
 
 /* ---------- Конфигурация оплаты ----------
    'test'  — тестовый режим, PDF скачивается без оплаты
-   'live'  — реальная оплата через PAYMENT_URL (подключить позже)
+   'live'  — реальная оплата через платёжный API (RESUMIO_PAY в js/config.js):
+             POST /pay/create → pay_url, возврат на success.html
 --------------------------------------------- */
 const PAYMENT = {
   mode: 'test',
   price: 99,
-  url: '' // напр. ссылка на оплату ЮKassa / Робокассы
+  url: '' // не используется: ссылку на оплату возвращает бэкенд
 };
 
 const STORAGE_KEY = 'rezumeio_draft_v1';
 const ACCESS_KEY  = 'rezumeio_access_v1';
+const ORDER_KEY   = 'rezumeio_order_v1';
 const ACCESS_TTL  = 24 * 60 * 60 * 1000; // 24 часа
+const PAY_TIMEOUT = 12000;               // 12 секунд на запрос к платёжному API
 
 /* ---------- Состояние ---------- */
 function emptyState() {
@@ -1581,6 +1584,55 @@ async function generatePDF() {
 }
 
 /* ---------- Оплата ---------- */
+function payEndpoint(path) {
+  const base = (window.RESUMIO_PAY && window.RESUMIO_PAY.base) || '';
+  return String(base).replace(/\/+$/, '') + path;
+}
+
+function payError(message) {
+  const err = new Error(message);
+  err.userMessage = message;
+  return err;
+}
+
+/* POST /pay/create → {mode:'live', pay_url, order_id} | {mode:'test', reason} */
+async function createPayment(email) {
+  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, PAY_TIMEOUT);
+  let res;
+  try {
+    res = await fetch(payEndpoint('/pay/create'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(email ? { email } : {}),
+      signal: ctrl ? ctrl.signal : undefined
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    if (err && err.name === 'AbortError') {
+      throw payError('Платёжный сервер не ответил за 12 секунд. Попробуйте ещё раз.');
+    }
+    throw payError('Нет связи с платёжным сервером. Проверьте интернет и попробуйте ещё раз.');
+  }
+  clearTimeout(timer);
+
+  let data = null;
+  try { data = await res.json(); } catch (e) { data = null; }
+
+  if (!res.ok) {
+    if (res.status === 429) throw payError('Слишком много попыток оплаты. Подождите минуту и попробуйте снова.');
+    if (res.status === 400) throw payError('Платёжный сервер не принял данные. Проверьте email и попробуйте ещё раз.');
+    const serverMsg = (data && typeof data.error === 'string' && data.error.trim()) || '';
+    if (res.status >= 500) throw payError('Платёжный сервер временно недоступен. Попробуйте ещё раз через минуту.');
+    if (serverMsg) throw payError('Не удалось начать оплату: ' + serverMsg);
+    throw payError('Не удалось начать оплату (код ' + res.status + '). Попробуйте ещё раз через минуту.');
+  }
+  if (!data || typeof data !== 'object') {
+    throw payError('Платёжный сервер вернул неожиданный ответ. Попробуйте ещё раз.');
+  }
+  return data;
+}
+
 function bindPayment() {
   const modal = $('#payModal');
   let lastFocused = null;
@@ -1611,13 +1663,36 @@ function bindPayment() {
 
   const consent = $('#pdConsent');
   const payBtn = $('#payBtn');
-  const syncPay = () => { payBtn.disabled = !(consent && consent.checked); };
+  const payNote = $('#payNote');
+  const payBtnLabel = payBtn.textContent.trim() || 'Оплатить 99 ₽';
+  let payBusy = false;
+
+  /* предупреждение о тестовом режиме честно показываем только в 'test' */
+  if (payNote) payNote.hidden = PAYMENT.mode !== 'test';
+
+  const syncPay = () => {
+    if (payBusy) return;
+    payBtn.disabled = !(consent && consent.checked);
+  };
   if (consent) {
     consent.addEventListener('change', syncPay);
     syncPay();
   }
 
-  $('#payBtn').addEventListener('click', () => {
+  const setPayBusy = (busy, label) => {
+    payBusy = busy;
+    payBtn.classList.toggle('is-loading', busy);
+    if (busy) {
+      payBtn.textContent = label || 'Создаём платёж…';
+      payBtn.disabled = true;
+    } else {
+      payBtn.textContent = payBtnLabel;
+      payBtn.disabled = !(consent && consent.checked);
+    }
+  };
+
+  payBtn.addEventListener('click', async () => {
+    if (payBusy) return;
     if (!consent || !consent.checked) {
       toast('Отметьте согласие на обработку персональных данных');
       return;
@@ -1629,16 +1704,42 @@ function bindPayment() {
         doc: 'consent-2026-11-29'
       }));
     } catch (e) {}
-    if (PAYMENT.mode === 'live' && PAYMENT.url) {
-      // Здесь будет реальная оплата: редирект на платёжную ссылку
-      window.location.href = PAYMENT.url;
+
+    if (PAYMENT.mode !== 'live') {
+      // Тестовый режим
+      grantAccess();
+      close();
+      toast('Тестовый режим: оплата не подключена, скачиваем бесплатно');
+      setTimeout(generatePDF, 300);
       return;
     }
-    // Тестовый режим
-    grantAccess();
-    close();
-    toast('Тестовый режим: оплата не подключена, скачиваем бесплатно');
-    setTimeout(generatePDF, 300);
+
+    // Боевой режим: создаём платёж на бэкенде и уходим на страницу оплаты
+    setPayBusy(true);
+    try {
+      const emailField = $('#email');
+      const email = emailField ? String(emailField.value || '').trim() : '';
+      const data = await createPayment(email);
+
+      if (data.mode === 'live' && data.pay_url) {
+        try {
+          if (data.order_id) localStorage.setItem(ORDER_KEY, String(data.order_id));
+        } catch (e) {}
+        payBtn.textContent = 'Переходим к оплате…';
+        window.location.href = data.pay_url;
+        return;
+      }
+
+      if (data.mode === 'test') {
+        // Сервер без ключей платёжного провайдера: бесплатный доступ на проде не выдаём
+        throw payError('Оплата временно недоступна. Попробуйте позже или напишите на support@rezumio.ru.');
+      }
+
+      throw payError('Платёжный сервер вернул неизвестный ответ. Попробуйте позже.');
+    } catch (err) {
+      setPayBusy(false);
+      toast((err && err.userMessage) || 'Не удалось начать оплату. Попробуйте ещё раз.', true);
+    }
   });
 }
 

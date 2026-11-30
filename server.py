@@ -18,19 +18,24 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import json
 import mimetypes
 import os
 import re
+import secrets
 import sqlite3
 import sys
 import threading
 import time
 import traceback
 from collections import deque
+from email import message_from_bytes
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 # --- белый список подсказок: всё остальное отклоняем -------------------------
@@ -79,6 +84,22 @@ ALLOWED_STATIC_EXT = {
 }
 # служебные каталоги не отдаём даже при совпадении расширения
 DENY_DIRS = {"data", "logs", "docs", ".git", "__pycache__", "node_modules"}
+
+# --- оплата через Prodamus ---------------------------------------------------
+# Заказы: resumio-YYYYMMDD-xxxxxx (6 строчных букв/цифр).
+PAY_ORDER_RE = re.compile(r"^resumio-\d{8}-[a-z0-9]{6}$")
+# Простая проверка e-mail: без фанатизма, Prodamus всё равно проверит адрес.
+PAY_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+PAY_CREATE_BODY_LIMIT = 16 * 1024
+PAY_WEBHOOK_BODY_LIMIT = 1024 * 1024
+PAY_TOKEN_TTL = 24 * 3600  # доступ к результату живёт 24 часа
+PAY_PRODUCT_NAME = "Резюме PDF"
+# Публичный демо-ключ и хост из docs/payments-prodamus.md — только для проверки
+# интеграции, реальные платежи через них не проходят.
+PAY_PRODAMUS_DEMO_HOST = "demo.payform.ru"
+PAY_PRODAMUS_DEMO_SECRET = "2y2aw4oknnke80bp1a8fniwuuq7tdkwmmuq7vwi4nzbr8z1182ftbn6p8mhw3bhz"
+PAY_NOTIFY_URL_DEFAULT = "https://resumio-api-q695.onrender.com/api/pay/prodamus/webhook"
+
 
 
 def log(msg: str) -> None:
@@ -216,6 +237,155 @@ class RateLimiter:
             return True, 0
 
 
+# ---------------------------------------------------------------------------
+#  Заказы Prodamus: JSON-файл, атомарная запись, блокировка
+# ---------------------------------------------------------------------------
+def _sort_deep(value):
+    """PHP-рецепт Prodamus: значения — строки, ключи отсортированы вглубь.
+
+    Подписывается исходная вложенная структура (products как список словарей),
+    а не плоские ключи вида products[0][name].
+    """
+    if isinstance(value, dict):
+        return {k: _sort_deep(value[k]) for k in sorted(value)}
+    if isinstance(value, list):
+        return [_sort_deep(v) for v in value]
+    return str(value)
+
+
+def prodamus_signature(payload: dict, secret: str) -> str:
+    """HMAC-SHA256 подпись Prodamus по docs/payments-prodamus.md."""
+    body = json.dumps(_sort_deep(payload), ensure_ascii=False, separators=(",", ":"))
+    # Prodamus (PHP) экранирует слеши в JSON; json.dumps этого не делает.
+    # r"\/" — это ровно два символа: обратный слеш и слеш.
+    body = body.replace("/", r"\/")
+    return hmac.new(secret.encode("utf-8"), body.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def parse_multipart_form(body: bytes, content_type: str) -> dict[str, str]:
+    """Разбирает multipart/form-data вебхука Prodamus.
+
+    Поля читаем как текст; вложенный products нам не нужен — подпись
+    проверяем по полю submit, как описано в документации.
+    """
+    raw = b"Content-Type: " + content_type.encode("latin-1", "replace") + b"\r\n\r\n" + body
+    msg = message_from_bytes(raw)
+    payload = msg.get_payload()
+    if not isinstance(payload, list):
+        raise ValueError("not multipart")
+    fields: dict[str, str] = {}
+    for part in payload:
+        if not isinstance(part, Message):
+            continue
+        name = part.get_param("name", header="content-disposition")
+        if not name:
+            continue
+        chunk = part.get_payload(decode=True)
+        if isinstance(chunk, bytes):
+            fields[str(name)] = chunk.decode("utf-8", "replace")
+        elif isinstance(chunk, str):
+            fields[str(name)] = chunk
+        else:
+            fields[str(name)] = ""
+    return fields
+
+
+def _safe_int(value, default: int = 0) -> int:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+class OrderStore:
+    """Заказы в data/orders.json.
+
+    Запись атомарная (временный файл + os.replace), доступ — под Lock.
+    Файл перечитывается только при старте: заказы переживают рестарт,
+    пока жив диск Render.
+    """
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.lock = threading.Lock()
+        self.orders: dict[str, dict] = {}
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        self._load()
+
+    def _load(self) -> None:
+        try:
+            with open(self.path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as exc:
+            log(f"[pay] не прочитать {self.path} ({type(exc).__name__}); стартуем с пустого списка")
+            try:
+                os.replace(self.path, self.path + ".corrupt-" + time.strftime("%Y%m%d-%H%M%S"))
+            except OSError:
+                pass
+            return
+        orders = data.get("orders") if isinstance(data, dict) else None
+        if isinstance(orders, dict):
+            self.orders = {str(k): v for k, v in orders.items() if isinstance(v, dict)}
+            log(f"[pay] загружено заказов: {len(self.orders)}")
+
+    def _save_locked(self) -> None:
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"version": 1, "orders": self.orders}, fh, ensure_ascii=False, indent=1)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, self.path)
+
+    def create(self, order_id: str, amount: int, email: str = "") -> dict:
+        now = int(time.time())
+        order = {
+            "order_id": order_id,
+            "created_at": now,
+            "amount": int(amount),
+            "status": "pending",
+            "paid_at": None,
+            "payment_type": "",
+            "prodamus_order_id": "",
+            "attempts": 0,
+        }
+        if email:
+            order["email"] = email
+        with self.lock:
+            if order_id in self.orders:
+                raise ValueError("duplicate order_id")
+            self.orders[order_id] = order
+            self._save_locked()
+        return dict(order)
+
+    def get(self, order_id: str) -> dict | None:
+        with self.lock:
+            order = self.orders.get(order_id)
+            return dict(order) if order else None
+
+    def mark_paid(
+        self, order_id: str, prodamus_order_id: str, payment_type: str, attempt: int
+    ) -> tuple[dict | None, bool]:
+        """Переводит заказ в paid. Возвращает (заказ, уже_был_оплачен).
+
+        Повторный вебхук не трогает paid_at — идемпотентность.
+        """
+        with self.lock:
+            order = self.orders.get(order_id)
+            if order is None:
+                return None, False
+            if order.get("status") == "paid":
+                return dict(order), True
+            order["status"] = "paid"
+            order["paid_at"] = int(time.time())
+            order["prodamus_order_id"] = str(prodamus_order_id)[:128]
+            order["payment_type"] = str(payment_type)[:64]
+            order["attempts"] = max(_safe_int(order.get("attempts")), max(0, attempt))
+            self._save_locked()
+            return dict(order), False
+
+
 class Config:
     host = "127.0.0.1"
     port = 8123
@@ -229,15 +399,121 @@ class Config:
     rate_ip = 120
     rate_global = 200
     trust_proxy = False
-    cors_origins = ""
+    cors_origins = (
+        "https://nufman-cmd.github.io,"
+        "https://rezumio.ru,"
+        "https://www.rezumio.ru"
+    )
+
+    # --- оплата -----------------------------------------------------------
+    prodamus_host = ""
+    prodamus_secret = ""
+    prodamus_sys = ""
+    prodamus_demo = False
+    prodamus_notify_url = PAY_NOTIFY_URL_DEFAULT
+    pay_price = 99
+    public_base_url = "https://rezumio.ru"
+    pay_token_secret = ""
+    orders_db = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "orders.json")
+    pay_rate_ip = 10
 
 
 CFG = Config()
 CACHE: SuggestCache | None = None
 IP_LIMIT: RateLimiter | None = None
 GLOBAL_LIMIT: RateLimiter | None = None
+ORDERS: OrderStore | None = None
+PAY_LIMIT: RateLimiter | None = None
 FLIGHT: dict[str, threading.Lock] = {}
 FLIGHT_GUARD = threading.Lock()
+
+
+def prodamus_credentials() -> tuple[str, str, str]:
+    """Возвращает (host, secret, sys) для Prodamus.
+
+    В демо-режиме принудительно берём demo.payform.ru и публичный ключ
+    из документации: так платёжная ссылка реально открывается и подпись
+    проверяется той же демо-формой. В обычном режиме нужны все три env.
+    """
+    if CFG.prodamus_demo:
+        return (
+            PAY_PRODAMUS_DEMO_HOST,
+            PAY_PRODAMUS_DEMO_SECRET,
+            CFG.prodamus_sys.strip() or "resumio",
+        )
+    host = CFG.prodamus_host.strip()
+    if "://" in host:
+        host = host.split("://", 1)[1]
+    host = host.strip().strip("/")
+    secret = CFG.prodamus_secret.strip()
+    sys_code = CFG.prodamus_sys.strip()
+    if not (host and secret and sys_code):
+        return "", "", ""
+    return host, secret, sys_code
+
+
+def access_token_secret() -> str:
+    """Секрет для access_token: PAY_TOKEN_SECRET, иначе ключ Prodamus.
+
+    В демо-режиме это публичный демо-ключ (настоящие данные он не защищает).
+    """
+    if CFG.pay_token_secret.strip():
+        return CFG.pay_token_secret.strip()
+    _, secret, _ = prodamus_credentials()
+    return secret
+
+
+def build_pay_url(order_id: str, email: str, amount: int) -> str:
+    """Собирает подписанную ссылку на платёжную страницу Prodamus.
+
+    Подпись считается по вложенной структуре (do, order_id, products, ...),
+    а в query отдаём те же поля в плоском виде products[0][name] и т.д.
+    """
+    host, secret, sys_code = prodamus_credentials()
+    if not secret:
+        raise RuntimeError("prodamus is not configured")
+
+    core = {
+        "do": "pay",
+        "order_id": order_id,
+        "urlSuccess": f"{CFG.public_base_url.rstrip('/')}/success.html?order={quote(order_id)}",
+        "urlNotification": CFG.prodamus_notify_url,
+        "sys": sys_code,
+        "products": [
+            {"name": PAY_PRODUCT_NAME, "price": str(amount), "quantity": "1"},
+        ],
+    }
+    if email:
+        core["customer_email"] = email
+    core["signature"] = prodamus_signature(core, secret)
+
+    flat: dict[str, str] = {
+        "do": core["do"],
+        "order_id": core["order_id"],
+        "urlSuccess": core["urlSuccess"],
+        "urlNotification": core["urlNotification"],
+        "sys": core["sys"],
+        "products[0][name]": PAY_PRODUCT_NAME,
+        "products[0][price]": str(amount),
+        "products[0][quantity]": "1",
+        "signature": core["signature"],
+    }
+    if email:
+        flat["customer_email"] = email
+    return f"https://{host}/?" + urlencode(flat)
+
+
+def make_access_token(order_id: str, expires_at: int) -> str:
+    """HMAC-SHA256 от order_id + expires_at.
+
+    Формат сообщения фиксирован: f"{order_id}{expires_at}" — его же
+    должна использовать будущая проверка токена на бэкенде.
+    """
+    secret = access_token_secret()
+    if not secret:
+        return ""
+    message = f"{order_id}{expires_at}".encode("utf-8")
+    return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
 def flight_lock(key: str) -> threading.Lock:
@@ -373,6 +649,9 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/suggest"):
                 self.handle_suggest(parsed, started)
                 return
+            if path == "/api/pay/status":
+                self.handle_pay_status(parsed)
+                return
             self.serve_static(path)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -384,6 +663,242 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     do_HEAD = do_GET
+
+    # -- POST: оплата ------------------------------------------------------
+    def do_POST(self):  # noqa: N802
+        parsed = urlparse(self.path)
+        path = unquote(parsed.path)
+        try:
+            if path == "/api/pay/create":
+                self.handle_pay_create()
+                return
+            if path == "/api/pay/prodamus/webhook":
+                self.handle_pay_webhook()
+                return
+            # Тело неизвестного POST не читаем — закрываем соединение,
+            # чтобы не рассинхронизировать keep-alive.
+            self.close_connection = True
+            self.send_json(404, {"error": "not found"})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:  # noqa: BLE001
+            log("[error] " + traceback.format_exc(limit=3).replace("\n", " | "))
+            try:
+                self.send_json(500, {"error": "internal"})
+            except Exception:
+                pass
+
+    def do_OPTIONS(self):  # noqa: N802
+        """CORS preflight: браузер проверяет /api/pay/* перед POST."""
+        self.send_response(204)
+        self.send_security_headers()
+        self.send_cors_headers()
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "86400")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # -- чтение тела -------------------------------------------------------
+    def read_request_body(self, limit: int) -> bytes | None:
+        """Читает тело запроса. None — ответ уже отправлен (ошибка)."""
+        raw_length = self.headers.get("Content-Length")
+        if not raw_length:
+            return b""
+        try:
+            length = int(raw_length)
+        except ValueError:
+            length = -1
+        if length < 0 or length > limit:
+            self.close_connection = True
+            self.send_json(400, {"error": "body too large"})
+            return None
+        body = self.rfile.read(length)
+        if len(body) != length:
+            self.close_connection = True
+            self.send_json(400, {"error": "short body"})
+            return None
+        return body
+
+    def send_text(self, code: int, text: str) -> None:
+        body = text.encode("utf-8")
+        self.send_response(code)
+        self.send_security_headers()
+        self.send_cors_headers()
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    # -- оплата: создание заказа ------------------------------------------
+    def handle_pay_create(self) -> None:
+        if ORDERS is None or PAY_LIMIT is None:
+            self.send_json(500, {"error": "payments unavailable"})
+            return
+        ip = self.client_ip()
+        allowed, retry_after = PAY_LIMIT.allow(ip)
+        if not allowed:
+            self.send_json(429, {"error": "too many requests"}, {"Retry-After": str(retry_after)})
+            log(f"[pay] create 429 ip={ip}")
+            return
+
+        body = self.read_request_body(PAY_CREATE_BODY_LIMIT)
+        if body is None:
+            return
+
+        email = ""
+        if body.strip():
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                self.send_json(400, {"error": "bad json"})
+                return
+            if not isinstance(data, dict):
+                self.send_json(400, {"error": "bad json"})
+                return
+            raw_email = data.get("email")
+            if raw_email is not None:
+                if not isinstance(raw_email, str):
+                    self.send_json(400, {"error": "bad email"})
+                    return
+                email = raw_email.strip()
+                if email and (len(email) > 254 or not PAY_EMAIL_RE.match(email)):
+                    self.send_json(400, {"error": "bad email"})
+                    return
+
+        # Оплата не настроена — фронтенд показывает тестовый режим.
+        if not prodamus_credentials()[1]:
+            log(f"[pay] create test-mode (prodamus не настроен) ip={ip}")
+            self.send_json(200, {"mode": "test", "reason": "prodamus_not_configured"})
+            return
+
+        amount = max(1, int(CFG.pay_price))
+        order_id = ""
+        for _ in range(8):
+            suffix = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(6))
+            candidate = f"resumio-{time.strftime('%Y%m%d')}-{suffix}"
+            if ORDERS.get(candidate) is None:
+                order_id = candidate
+                break
+        if not order_id:
+            self.send_json(500, {"error": "cannot create order"})
+            return
+
+        try:
+            ORDERS.create(order_id, amount, email)
+            pay_url = build_pay_url(order_id, email, amount)
+        except (OSError, ValueError, RuntimeError) as exc:
+            log(f"[pay] create 500 order={order_id}: {type(exc).__name__}: {exc}")
+            self.send_json(500, {"error": "cannot create order"})
+            return
+
+        self.send_json(200, {"mode": "live", "pay_url": pay_url, "order_id": order_id})
+        log(f"[pay] create 200 order={order_id} amount={amount} ip={ip}")
+
+    # -- оплата: статус ----------------------------------------------------
+    def handle_pay_status(self, parsed) -> None:
+        if ORDERS is None:
+            self.send_json(500, {"error": "payments unavailable"})
+            return
+        order_id = (parse_qs(parsed.query).get("order") or [""])[0].strip()
+        if not order_id or len(order_id) > 64 or not PAY_ORDER_RE.match(order_id):
+            self.send_json(400, {"error": "bad order"})
+            return
+
+        order = ORDERS.get(order_id)
+        if order is None:
+            self.send_json(200, {"status": "unknown"})
+            return
+        if order.get("status") != "paid":
+            self.send_json(200, {"status": "pending"})
+            return
+
+        # Окно доступа отсчитывается от момента оплаты, а не от каждого запроса,
+        # иначе повторными опросами статуса можно продлевать доступ бесконечно.
+        paid_at = _safe_int(order.get("paid_at")) or int(time.time())
+        expires_at = paid_at + PAY_TOKEN_TTL
+        token = make_access_token(order_id, expires_at)
+        if not token:
+            log("[pay] status: не задан секрет для access_token")
+            self.send_json(500, {"error": "token secret not configured"})
+            return
+        self.send_json(
+            200,
+            {"status": "paid", "access_token": token, "expires_at": expires_at},
+        )
+
+    # -- оплата: вебхук Prodamus ------------------------------------------
+    def handle_pay_webhook(self) -> None:
+        if ORDERS is None:
+            self.send_json(500, {"error": "payments unavailable"})
+            return
+        content_type = self.headers.get("Content-Type", "")
+        if not content_type.lower().startswith("multipart/form-data"):
+            self.close_connection = True
+            self.send_json(400, {"error": "multipart required"})
+            return
+
+        body = self.read_request_body(PAY_WEBHOOK_BODY_LIMIT)
+        if body is None:
+            return
+
+        _, secret, _ = prodamus_credentials()
+        if not secret:
+            self.send_json(500, {"error": "prodamus_not_configured"})
+            return
+
+        sign = (self.headers.get("Sign") or "").strip().lower()
+        try:
+            fields = parse_multipart_form(body, content_type)
+            submit = json.loads(fields.get("submit", ""))
+            if not isinstance(submit, dict):
+                raise ValueError("submit is not an object")
+            expected = prodamus_signature(submit, secret)
+        except (ValueError, TypeError):
+            log("[pay] webhook 403: не удалось разобрать submit")
+            self.send_json(403, {"error": "bad signature"})
+            return
+
+        if not sign or not hmac.compare_digest(expected, sign):
+            log("[pay] webhook 403: подпись не совпала")
+            self.send_json(403, {"error": "bad signature"})
+            return
+
+        # Проверка подписи пройдена, дальше доверяем полям формы.
+        order_num = (fields.get("order_num") or "").strip()
+        payment_status = (fields.get("payment_status") or "").strip()
+        if payment_status != "success":
+            log(f"[pay] webhook order={order_num or '?'} status={payment_status or '?'} — без изменений")
+            self.send_text(200, "success")
+            return
+        if not order_num:
+            log("[pay] webhook success без order_num — пропуск")
+            self.send_text(200, "success")
+            return
+
+        order, already_paid = ORDERS.mark_paid(
+            order_num,
+            fields.get("order_id", ""),
+            fields.get("payment_type", ""),
+            _safe_int(fields.get("attempt")),
+        )
+        if order is None:
+            # Не создаём заказ по вебхуку: оплата неизвестного заказа
+            # не должна превращаться в доступ. Отвечаем 200, чтобы
+            # Prodamus не ретраил бесконечно.
+            log(f"[pay] webhook success по неизвестному заказу {order_num[:64]} — пропуск")
+            self.send_text(200, "success")
+            return
+        if already_paid:
+            log(f"[pay] webhook повтор по заказу {order_num} — уже paid")
+        else:
+            log(
+                f"[pay] заказ {order_num} оплачен sum={fields.get('sum', '?')} "
+                f"type={(fields.get('payment_type') or '')[:32]}"
+            )
+        self.send_text(200, "success")
 
     # -- статика -----------------------------------------------------------
     def serve_static(self, path: str) -> None:
@@ -533,7 +1048,7 @@ def cleanup_old_logs(root: str, days: int) -> None:
 
 
 def main() -> None:
-    global CACHE, IP_LIMIT, GLOBAL_LIMIT
+    global CACHE, IP_LIMIT, GLOBAL_LIMIT, ORDERS, PAY_LIMIT
     parser = argparse.ArgumentParser(description="Резюмио: статика + прокси подсказок hh.ru")
     parser.add_argument("--host", default=os.environ.get("RESUMIO_HOST", CFG.host))
     parser.add_argument("--port", type=int, default=int(os.environ.get("RESUMIO_PORT", CFG.port)))
@@ -549,6 +1064,17 @@ def main() -> None:
     parser.add_argument("--trust-proxy", action="store_true", help="брать IP из X-Forwarded-For")
     parser.add_argument("--cors-origins", default=os.environ.get("RESUMIO_CORS_ORIGINS", CFG.cors_origins), help="разрешённые Origin через запятую, или * (для раздельного хостинга)")
     parser.add_argument("--log-retention-days", type=int, default=int(os.environ.get("RESUMIO_LOG_RETENTION_DAYS", "30")), help="срок хранения журналов, дней")
+    # --- оплата Prodamus --------------------------------------------------
+    parser.add_argument("--orders-db", default=os.environ.get("RESUMIO_ORDERS_DB", CFG.orders_db), help="JSON-файл заказов")
+    parser.add_argument("--prodamus-host", default=os.environ.get("PRODAMUS_HOST", CFG.prodamus_host), help="хост платёжной формы, например resumio.payform.ru")
+    parser.add_argument("--prodamus-secret", default=os.environ.get("PRODAMUS_SECRET", CFG.prodamus_secret), help="секретный ключ Prodamus")
+    parser.add_argument("--prodamus-sys", default=os.environ.get("PRODAMUS_SYS", CFG.prodamus_sys), help="код системы (sys) в Prodamus")
+    parser.add_argument("--prodamus-notify-url", default=os.environ.get("PRODAMUS_NOTIFY_URL", CFG.prodamus_notify_url), help="urlNotification для вебхука")
+    parser.add_argument("--prodamus-demo", action="store_true", help="demo.payform.ru + публичный демо-ключ")
+    parser.add_argument("--pay-price", type=int, default=int(os.environ.get("PAY_PRICE_RUB", CFG.pay_price)), help="цена, ₽")
+    parser.add_argument("--public-base-url", default=os.environ.get("PUBLIC_BASE_URL", CFG.public_base_url), help="базовый URL витрины для urlSuccess")
+    parser.add_argument("--pay-token-secret", default=os.environ.get("PAY_TOKEN_SECRET", CFG.pay_token_secret), help="секрет access_token (по умолчанию PRODAMUS_SECRET)")
+    parser.add_argument("--pay-rate-ip", type=int, default=int(os.environ.get("PAY_RATE_IP", CFG.pay_rate_ip)), help="лимит создания платежей с одного IP в минуту")
 
     args = parser.parse_args()
     CFG.host, CFG.port, CFG.root = args.host, args.port, args.root
@@ -558,19 +1084,32 @@ def main() -> None:
     CFG.rate_ip, CFG.rate_global = args.rate_ip, args.rate_global
     CFG.trust_proxy = args.trust_proxy or os.environ.get("RESUMIO_TRUST_PROXY", "").strip().lower() in ("1", "true", "yes", "on")
     CFG.cors_origins = args.cors_origins
+    CFG.orders_db = args.orders_db
+    CFG.prodamus_host = args.prodamus_host.strip()
+    CFG.prodamus_secret = args.prodamus_secret.strip()
+    CFG.prodamus_sys = args.prodamus_sys.strip()
+    CFG.prodamus_notify_url = args.prodamus_notify_url.strip()
+    CFG.prodamus_demo = args.prodamus_demo or os.environ.get("PRODAMUS_DEMO", "").strip().lower() in ("1", "true", "yes", "on")
+    CFG.pay_price = max(1, args.pay_price)
+    CFG.public_base_url = args.public_base_url.strip().rstrip("/") or "https://rezumio.ru"
+    CFG.pay_token_secret = args.pay_token_secret.strip()
 
     cleanup_old_logs(CFG.root, args.log_retention_days)
 
     CACHE = SuggestCache(CFG.db, int(CFG.ttl_days * 86400), CFG.max_entries)
     IP_LIMIT = RateLimiter(CFG.rate_ip)
     GLOBAL_LIMIT = RateLimiter(CFG.rate_global)
+    ORDERS = OrderStore(CFG.orders_db)
+    PAY_LIMIT = RateLimiter(args.pay_rate_ip)
 
     server = ThreadingHTTPServer((CFG.host, CFG.port), Handler)
     server.daemon_threads = True
+    pay_host, _, _ = prodamus_credentials()
+    pay_state = "demo" if CFG.prodamus_demo else ("on" if pay_host else "off")
     log(
         f"Резюмио: http://{CFG.host}:{CFG.port}/  root={os.path.realpath(CFG.root)}  "
         f"ttl={CFG.ttl_days}d  max={CFG.max_entries}  hh={'off' if CFG.offline else 'on'}  "
-        f"UA={user_agent()!r}"
+        f"pay={pay_state}  UA={user_agent()!r}"
     )
     try:
         server.serve_forever()

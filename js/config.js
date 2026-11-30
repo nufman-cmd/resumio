@@ -20,4 +20,15 @@
     enabled: true,
     base: isLocal ? '/api/suggest' : (window.RESUMIO_API_BASE || PROD_API)
   };
+
+  /* Платёжный API — тот же бэкенд на Render.
+     Базовый префикс — /api: локально его обслуживает server.py, на проде — Render.
+     Итоговые адреса: POST {base}/pay/create и GET {base}/pay/status.
+     Переопределить можно до подключения этого файла:
+     <script>window.RESUMIO_PAY_BASE = 'https://другой-адрес/api'</script> */
+  var PROD_PAY = 'https://resumio-api-q695.onrender.com/api';
+  var payBase = isLocal ? '/api' : (window.RESUMIO_PAY_BASE || PROD_PAY);
+  window.RESUMIO_PAY = {
+    base: String(payBase).replace(/\/+$/, '')
+  };
 })();

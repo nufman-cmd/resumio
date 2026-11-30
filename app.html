@@ -257,7 +257,8 @@
     <button class="btn btn-primary btn-lg btn-block" id="payBtn" disabled>Оплатить 99 ₽</button>
     <button class="btn btn-ghost btn-sm btn-block" id="copyInModal" type="button">Скопировать текст — бесплатно</button>
     <button class="btn btn-ghost btn-sm btn-block" id="payLater" type="button">Вернуться к редактированию</button>
-    <p class="modal-note" id="payNote">Тестовый режим: реальная оплата ещё не подключена — PDF скачается бесплатно.</p>
+    <!-- Показывается только в тестовом режиме (управляется из bindPayment в js/app.js) -->
+    <p class="modal-note" id="payNote" hidden>Тестовый режим: реальная оплата ещё не подключена — PDF скачается бесплатно.</p>
   </div>
 </div>
 
@@ -288,13 +289,13 @@
 
 <script src="vendor/html2pdf.bundle.min.js"></script>
 <script src="vendor/jspdf.umd.min.js"></script>
-<script src="js/config.js?v=1"></script>
+<script src="js/config.js?v=3"></script>
 <script src="js/hints.js?v=7"></script>
 <script src="js/data-vuz.js?v=1"></script>
 <script src="js/data-companies.js?v=1"></script>
 <script src="js/data-courses.js?v=1"></script>
 <script src="js/autocomplete.js?v=13"></script>
-<script src="js/app.js?v=31"></script>
+<script src="js/app.js?v=34"></script>
 <script src="js/hints-ui.js?v=8"></script>
 <script src="js/cookie-banner.js?v=2"></script>
 </body>

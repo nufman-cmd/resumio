@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Проверка оплаты — Резюмио</title>
+<meta name="description" content="Страница возврата после оплаты доступа к скачиванию резюме в PDF.">
+<meta name="robots" content="noindex, follow">
+<meta name="theme-color" content="#0B3D2E">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="stylesheet" href="css/fonts.css?v=1">
+<link rel="stylesheet" href="css/legal.css?v=1">
+<style>
+  .status-card{
+    background:#fff;border:1px solid #DCE8E1;border-radius:18px;
+    padding:30px 26px 26px;margin:26px 0 18px;text-align:center;
+  }
+  .status-icon{font-size:44px;line-height:1;margin-bottom:14px}
+  .status-card[data-state="checking"] .status-icon{animation:pulse 1.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.96)}}
+  .status-card h2{margin:0 0 10px;font-size:24px}
+  .status-card p{margin:0 auto;max-width:560px;color:#3E544A;font-size:15px}
+  .status-sub{margin-top:10px!important;font-size:13.5px!important;color:#5B6E66!important}
+  .status-actions{margin-top:22px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .btn{
+    display:inline-block;padding:13px 22px;border-radius:10px;font-weight:700;
+    text-decoration:none;font-size:15px;border:0;cursor:pointer;line-height:1.2;
+    font-family:inherit;
+  }
+  .btn-primary{background:#22A06B;color:#fff;box-shadow:0 2px 0 rgba(0,0,0,.08)}
+  .btn-primary:hover{background:#1C8A5B;box-shadow:0 6px 18px rgba(27,138,90,.28)}
+  .btn-primary:active{transform:translateY(1px);box-shadow:0 1px 0 rgba(0,0,0,.08)}
+  .btn-ghost{background:#fff;color:#1C6B4C;border:1px solid #BFD8CC}
+  .btn-ghost:hover{background:#EFF7F2}
+  .order-line{margin:20px 0 0;font-size:13.5px;color:#5B6E66;word-break:break-all}
+  .order-line b{color:#16281F}
+  [hidden]{display:none!important}
+</style>
+<script src="js/metrica.js?v=1"></script>
+</head>
+<body>
+<noscript><div><img src="https://mc.yandex.ru/watch/114785731" style="position:absolute; left:-9999px;" alt="" /></div></noscript>
+
+
+<header class="legal-head">
+  <div class="in">
+    <a class="legal-brand" href="index.html"><span class="legal-logo">Р</span><b>Резюмио</b></a>
+    <a class="legal-back" href="index.html">← На главную</a>
+  </div>
+</header>
+
+<main>
+  <h1>Проверка оплаты</h1>
+  <p class="meta">Страница возврата с платёжной страницы · <a href="app.html">Вернуться в конструктор</a></p>
+
+  <div class="status-card" id="statusCard" data-state="checking" aria-live="polite">
+    <div class="status-icon" id="stIcon">⏳</div>
+    <h2 id="stTitle">Проверяем оплату…</h2>
+    <p id="stText">Это займёт несколько секунд. Страница обновится сама, как только платёж подтвердится.</p>
+    <p class="status-sub" id="stSub" hidden></p>
+    <div class="status-actions">
+      <a class="btn btn-primary" id="stMainBtn" href="app.html" hidden>Вернуться в конструктор и скачать PDF</a>
+      <button class="btn btn-ghost" id="stReloadBtn" type="button" hidden>Обновить страницу</button>
+    </div>
+    <p class="order-line" id="orderLine">Номер заказа: <b id="orderNum">—</b></p>
+  </div>
+
+  <div class="note">
+    <b>Что дальше:</b> после подтверждения оплаты доступ к скачиванию PDF открывается на&nbsp;24&nbsp;часа
+    в этом браузере. Если оплата прошла, а доступ не открылся — напишите на
+    <a href="mailto:support@rezumio.ru">support@rezumio.ru</a> и укажите номер заказа.
+  </div>
+
+  <footer class="legal-foot">
+    <span>© 2026 Резюмио</span>
+    <a href="index.html">Главная</a>
+    <a href="oferta.html">Оферта</a>
+    <a href="privacy.html">Конфиденциальность</a>
+    <a href="mailto:support@rezumio.ru">support@rezumio.ru</a>
+  </footer>
+</main>
+
+<script src="js/config.js?v=3"></script>
+<script>
+(function () {
+  var ACCESS_KEY = 'rezumeio_access_v1';
+  var POLL_EVERY = 3000;   // период опроса
+  var POLL_TOTAL = 60000;  // максимум 60 секунд
+  var REQ_TIMEOUT = 12000; // таймаут одного запроса
+
+  var iconEl   = document.getElementById('stIcon');
+  var titleEl  = document.getElementById('stTitle');
+  var textEl   = document.getElementById('stText');
+  var subEl    = document.getElementById('stSub');
+  var mainBtn  = document.getElementById('stMainBtn');
+  var reloadBtn = document.getElementById('stReloadBtn');
+  var orderLine = document.getElementById('orderLine');
+  var orderNum  = document.getElementById('orderNum');
+  var card = document.getElementById('statusCard');
+
+  function setState(state) { card.setAttribute('data-state', state); }
+
+  function show(state, icon, title, text, opts) {
+    opts = opts || {};
+    setState(state);
+    iconEl.textContent = icon;
+    titleEl.textContent = title;
+    textEl.textContent = text;
+    subEl.hidden = true;
+    subEl.textContent = '';
+    mainBtn.hidden = !opts.main;
+    if (opts.main) {
+      mainBtn.textContent = opts.mainText || 'Вернуться в конструктор и скачать PDF';
+      mainBtn.setAttribute('href', opts.mainHref || 'app.html');
+    }
+    reloadBtn.hidden = !opts.reload;
+  }
+
+  function payBase() {
+    var base = (window.RESUMIO_PAY && window.RESUMIO_PAY.base) || '';
+    return String(base).replace(/\/+$/, '');
+  }
+
+  function getOrderFromUrl() {
+    try {
+      var params = new URLSearchParams(window.location.search || '');
+      return String(params.get('order') || '').trim();
+    } catch (e) { return ''; }
+  }
+
+  function fetchStatus(order) {
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, REQ_TIMEOUT);
+    var url = payBase() + '/pay/status?order=' + encodeURIComponent(order);
+    return fetch(url, {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' },
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (res) {
+      clearTimeout(timer);
+      if (!res.ok) {
+        var err = new Error('http ' + res.status);
+        err.httpStatus = res.status;
+        throw err;
+      }
+      return res.json();
+    }).catch(function (err) {
+      clearTimeout(timer);
+      throw err;
+    });
+  }
+
+  function grantAccess() {
+    try { localStorage.setItem(ACCESS_KEY, String(Date.now())); } catch (e) {}
+  }
+
+  function formatExpiry(ts) {
+    if (!ts || isNaN(Number(ts))) return '';
+    var ms = Number(ts) > 1e12 ? Number(ts) : Number(ts) * 1000;
+    var d = new Date(ms);
+    if (isNaN(d.getTime())) return '';
+    var hh = ('0' + d.getHours()).slice(-2);
+    var mm = ('0' + d.getMinutes()).slice(-2);
+    return 'Доступ действует до ' + hh + ':' + mm + ' (' + d.toLocaleDateString('ru-RU') + ')';
+  }
+
+  function onPaid(data) {
+    grantAccess();
+    var sub = formatExpiry(data && data.expires_at);
+    show('paid', '✅', 'Оплата получена, доступ на 24 часа открыт',
+      'Вернитесь в конструктор и скачайте резюме в PDF — без водяных знаков и ограничений.',
+      { main: true, mainText: 'Вернуться в конструктор и скачать PDF', mainHref: 'app.html' });
+    if (sub) { subEl.hidden = false; subEl.textContent = sub; }
+  }
+
+  function onUnknown() {
+    show('unknown', '🔎', 'Заказ не найден',
+      'Мы не нашли платёж с таким номером. Проверьте ссылку из письма или вернитесь в конструктор и начните оплату заново.',
+      { main: true, mainText: 'Вернуться в конструктор', mainHref: 'app.html' });
+  }
+
+  function onTimeout(noConnection) {
+    if (noConnection) {
+      show('timeout', '📶', 'Не удалось проверить оплату',
+        'Сервер не отвечает. Проверьте интернет и обновите страницу через минуту. Если доступ не появился, напишите на support@rezumio.ru.',
+        { reload: true });
+    } else {
+      show('pending', '⌛', 'Платёж ещё обрабатывается',
+        'Подтверждение иногда занимает до минуты. Обновите страницу через минуту — доступ откроется автоматически.',
+        { reload: true });
+    }
+  }
+
+  function startPolling(order) {
+    var startedAt = Date.now();
+    var attempts = 0;
+    var netErrors = 0;
+
+    function scheduleNext() {
+      if (Date.now() - startedAt >= POLL_TOTAL) {
+        onTimeout(netErrors > 0 && netErrors === attempts);
+        return;
+      }
+      setTimeout(poll, POLL_EVERY);
+    }
+
+    function poll() {
+      attempts++;
+      fetchStatus(order).then(function (data) {
+        var status = data && data.status;
+        if (status === 'paid') { onPaid(data || {}); return; }
+        if (status === 'unknown') { onUnknown(); return; }
+        scheduleNext(); // pending — опрашиваем дальше
+      }).catch(function (err) {
+        // Битый или неизвестный номер заказа бэкенд отдаёт как 400/404 —
+        // это не сетевая ошибка, показываем «Заказ не найден» сразу.
+        if (err && (err.httpStatus === 400 || err.httpStatus === 404)) { onUnknown(); return; }
+        netErrors++;
+        scheduleNext();
+      });
+    }
+
+    poll(); // первый запрос сразу, без ожидания
+  }
+
+  var order = getOrderFromUrl();
+
+  if (!order) {
+    orderLine.hidden = true;
+    show('noorder', '⚠️', 'Не указан номер заказа',
+      'Ссылка не содержит номер заказа. Вернитесь в конструктор и начните оплату заново — после оплаты вы попадёте на эту страницу автоматически.',
+      { main: true, mainText: 'Вернуться в конструктор', mainHref: 'app.html' });
+    return;
+  }
+
+  orderNum.textContent = order;
+  startPolling(order);
+})();
+</script>
+</body>
+</html>

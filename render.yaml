@@ -9,6 +9,6 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: RESUMIO_CORS_ORIGINS
-        value: https://nufman-cmd.github.io
+        value: https://nufman-cmd.github.io,https://rezumio.ru,https://www.rezumio.ru
       - key: PYTHON_VERSION
         value: "3.12.7"
