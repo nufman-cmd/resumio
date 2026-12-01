@@ -215,3 +215,16 @@ PowerShell 5.1 читает .ps1 как ANSI и на кириллице в ко�
 - Яндекс Браузер 26.11.1.1152 с `--force-renderer-accessibility` и
   `--enable-features=UiaProvider` на изолированном профиле: `0 interactable element(s)`
   при загруженной странице в фокусе. Контроль в той же сессии: `explorer.exe` — 32 элемента.
+
+### Проверено на живом (1 декабря 2026)
+
+Деплой `08c38ba` шёл 40 секунд. Пока собирался, `/api/health` **не содержал** поля `build`
+вообще (старый контейнер), затем вернул:
+
+```json
+{"ok": true, "offline": false, ..., "build": {"commit": "08c38bade72b73b6f493300fbc195c5adef2600a", "branch": "master", "started_at": 1796124194}}
+```
+
+То есть проверка действительно различает старое и новое, а не просто «200 = ок».
+Контракт после деплоя не поехал: `POST /api/pay/create` → `{"mode":"test",...}`,
+`POST /api/export/docx` без токена → `503 payment_unavailable`, сайт `200`.
