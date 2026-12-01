@@ -463,7 +463,9 @@ def prodamus_credentials() -> tuple[str, str, str]:
     host = host.strip().strip("/")
     secret = CFG.prodamus_secret.strip()
     sys_code = CFG.prodamus_sys.strip()
-    if not (host and secret and sys_code):
+    # sys — код платёжной системы. Он не обязателен: без него Prodamus
+    # показывает на форме выбор способа оплаты. Требуем только хост и ключ.
+    if not (host and secret):
         return "", "", ""
     return host, secret, sys_code
 
@@ -494,11 +496,12 @@ def build_pay_url(order_id: str, email: str, amount: int) -> str:
         "order_id": order_id,
         "urlSuccess": f"{CFG.public_base_url.rstrip('/')}/success.html?order={quote(order_id)}",
         "urlNotification": CFG.prodamus_notify_url,
-        "sys": sys_code,
         "products": [
             {"name": PAY_PRODUCT_NAME, "price": str(amount), "quantity": "1"},
         ],
     }
+    if sys_code:
+        core["sys"] = sys_code
     if email:
         core["customer_email"] = email
     core["signature"] = prodamus_signature(core, secret)
@@ -508,12 +511,13 @@ def build_pay_url(order_id: str, email: str, amount: int) -> str:
         "order_id": core["order_id"],
         "urlSuccess": core["urlSuccess"],
         "urlNotification": core["urlNotification"],
-        "sys": core["sys"],
         "products[0][name]": PAY_PRODUCT_NAME,
         "products[0][price]": str(amount),
         "products[0][quantity]": "1",
         "signature": core["signature"],
     }
+    if sys_code:
+        flat["sys"] = sys_code
     if email:
         flat["customer_email"] = email
     return f"https://{host}/?" + urlencode(flat)
