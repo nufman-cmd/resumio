@@ -439,6 +439,10 @@ DOCX_ORDER_LIMIT: RateLimiter | None = None
 FLIGHT: dict[str, threading.Lock] = {}
 FLIGHT_GUARD = threading.Lock()
 
+# Момент старта процесса: по нему видно, что контейнер действительно заменён,
+# даже если хостинг не сообщает хеш коммита.
+STARTED_AT = int(time.time())
+
 
 def prodamus_credentials() -> tuple[str, str, str]:
     """Возвращает (host, secret, sys) для Prodamus.
@@ -568,6 +572,23 @@ def user_agent() -> str:
     return ua
 
 
+def build_info() -> dict:
+    """Чем именно собран запущенный процесс — для проверки деплоя.
+
+    Render подставляет RENDER_GIT_COMMIT при сборке. Без него (локальный запуск,
+    другой хостинг) поля нет, и это честнее, чем выдумывать значение: пустой
+    commit означает «идентичность сборки неизвестна», а не «всё хорошо».
+    """
+    commit = (os.environ.get("RENDER_GIT_COMMIT") or "").strip()
+    if not commit:
+        commit = (os.environ.get("GIT_COMMIT") or "").strip()
+    return {
+        "commit": commit or None,
+        "branch": (os.environ.get("RENDER_GIT_BRANCH") or "").strip() or None,
+        "started_at": STARTED_AT,
+    }
+
+
 def fetch_hh(endpoint: str, text: str) -> list[dict]:
     if CFG.offline:
         raise RuntimeError("hh disabled (--offline)")
@@ -673,6 +694,7 @@ class Handler(BaseHTTPRequestHandler):
                         "offline": CFG.offline,
                         "cache": CACHE.stats() if CACHE else None,
                         "user_agent": user_agent(),
+                        "build": build_info(),
                     },
                 )
                 return

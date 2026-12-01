@@ -69,13 +69,32 @@ curl -s -X POST "$(cat deploy-hook.txt)"     # → {"deploy":{"id":"dep-..."}}
 
 **Чего 200 не доказывает.** У Render сборка идёт поверх живой версии: старый контейнер
 всё это время отвечает `/api/health` кодом `200`. Поэтому `health ok` не означает
-«новый коммит в проде». Коммит подтверждается в панели
-(`Settings → Last successfully deployed commit`) или в Logs по строке `Your service is live`.
-`/api/health` в проекте не отдаёт хеш коммита — если нужна машинная проверка, добавить в
-ответ `RENDER_GIT_COMMIT` (Render подставляет эту переменную сам) и сверять её.
+«новый коммит в проде».
 
-`deploy-api.ps1` делает то же самое (POST хука + опрос health, ловит сломанную сборку, но не
-выдаёт 200 за подтверждение выкладки — см. выше).
+Проверять идентичность сборки — она теперь есть в ответе health (`server.py`):
+
+```json
+{"ok": true, "build": {"commit": "deadbeef...", "branch": "master", "started_at": 1796123972}}
+```
+
+`commit` берётся из `RENDER_GIT_COMMIT` (Render подставляет сам), запасной вариант —
+`GIT_COMMIT`. Нет переменной → `null`, а не выдуманное значение: «идентичность сборки
+неизвестна» честнее ложного «всё хорошо». `started_at` — второй признак: видно, что
+процесс перезапущен, даже если хостинг не сообщает хеш.
+
+`deploy-api.ps1` делает оба слоя сразу и сверяет с локальным репозиторием:
+
+```bash
+powershell -File deploy-api.ps1 -Repo C:\Users\Aleks\resume-builder
+# ожидаем коммит: 4a62db0...
+# сейчас в проде: 4a62db0...
+# POST hook... deploy id: dep-...
+# ГОТОВО: в проде 4a62db0... (ветка master, процесс поднят 1796123972)
+```
+
+Без `-Repo` ждёт смены коммита относительно стартового — этого достаточно, чтобы не
+перепутать старый контейнер с новым. Подтверждение вручную: панель
+(`Settings → Last successfully deployed commit`) или Logs: `Your service is live`.
 
 Ограничение: **переменные окружения хуком не задаются**. Их меняют только через
 панель или через API-ключ (`Account menu → Account Settings → API Keys`, префикс `rnd_`).
@@ -151,7 +170,7 @@ E="/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
 | `window-rect.ps1 -Hwnd` | окно и клиентская область в физических px |
 | `capture-window.ps1 -Hwnd` | снимок окна через PrintWindow без вывода на передний план (свёрнутое окно показывает `SW_SHOWNOACTIVATE`, снимает, сворачивает обратно) |
 | `click-at.ps1` | то же для окна Яндекс Браузера (поиск по `MainWindowHandle`) |
-| `deploy-api.ps1` | POST deploy hook + опрос `/api/health` (ловит сломанную сборку, не подтверждает коммит) |
+| `deploy-api.ps1` | POST deploy hook + сверка `build.commit` с git HEAD (`-Repo`) |
 | `deploy-hook.txt` | сам хук — **секрет, в git не кладём** |
 
 Скрипты лежат в репозитории: `scripts/agent/`. Они сохранены как **UTF-8 с BOM** — иначе

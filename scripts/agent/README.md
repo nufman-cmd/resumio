@@ -14,7 +14,7 @@
 | `click-edge.ps1` | `-Hwnd <id> -X <px> -Y <px>` | клик по координатам с принудительным фокусом, DPI-aware, курсор возвращается на место |
 | `click-at.ps1` | `-X <px> -Y <px>` | то же, но окно ищется по `MainWindowHandle` процесса `browser` (Яндекс Браузер) |
 | `capture-window.ps1` | `-Hwnd <id> [-Out path]` | снимок окна через PrintWindow (PW_RENDERFULLCONTENT) без кражи фокуса |
-| `deploy-api.ps1` | `[-HookFile path] [-Proxy url]` | POST Deploy Hook + опрос `/api/health` |
+| `deploy-api.ps1` | `[-HookFile path] [-Proxy url] [-Repo path]` | POST Deploy Hook + ждёт, пока `build.commit` в `/api/health` совпадёт с `git HEAD` |
 
 `deploy-api.ps1` читает хук из `%USERPROFILE%\tools\resumio-deploy-hook.txt`.
 **Хук — секрет**: в репозитории его нет и быть не должно.
