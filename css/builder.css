@@ -109,6 +109,10 @@ body.builder{background:var(--ui-soft);overflow:hidden}
 
 .form-cta{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px;text-align:center}
 .form-cta p{font-size:12.5px;color:var(--muted);margin-top:10px}
+/* После оплаты — выбор файла: PDF или Word рядом, поровну */
+.dl-choice{display:flex;gap:10px;flex-wrap:wrap}
+.dl-choice > .btn{flex:1 1 190px;width:auto}
+@media (max-width:520px){.dl-choice{flex-direction:column}.dl-choice > .btn{flex:1 1 auto;width:100%}}
 
 /* ---- Превью ---- */
 .preview-pane{display:flex;flex-direction:column;overflow:hidden;background:var(--ui-canvas)}

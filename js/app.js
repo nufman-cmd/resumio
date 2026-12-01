@@ -109,10 +109,17 @@ function syncDownloadUI() {
     const el = document.getElementById(id);
     if (el) el.hidden = !ok;
   });
+  /* До оплаты — одна кнопка (открывает оплату). После — выбор файла. */
   const d1 = document.getElementById('downloadBtn');
   if (d1) d1.textContent = ok ? 'Скачать PDF' : 'Скачать PDF · 99 ₽';
   const d2 = document.getElementById('downloadBtn2');
   if (d2) d2.textContent = ok ? 'Скачать PDF' : 'Скачать готовое резюме · 99 ₽';
+  const note = document.getElementById('ctaNote');
+  if (note) {
+    note.textContent = ok
+      ? 'Оплата получена. Доступно 24 часа: скачайте PDF или Word — оба файла уже включены.'
+      : 'Разово, без подписки. Предпросмотр бесплатный. После оплаты скачиваете PDF или Word — оба файла входят в один платёж.';
+  }
 }
 
 /* Вернулись с оплаты? Спрашиваем статус заказа и открываем доступ */
@@ -1277,6 +1284,16 @@ function bindCopyGuard() {
   };
   zone.addEventListener('copy', hint, true);
   zone.addEventListener('cut', hint, true);
+  // Правый клик по самому листу — самый очевидный путь «Сохранить изображение как…».
+  // Меню блокируем только на картинке листа; в остальном интерфейсе оно работает.
+  zone.addEventListener('contextmenu', e => {
+    const t = e.target;
+    if (t && (t.tagName === 'IMG' || (t.closest && t.closest('#paper')))) {
+      e.preventDefault();
+      hint();
+      return false;
+    }
+  }, true);
   // зона получает фокус по клику, иначе Ctrl+A/C в ней приходят с target=body
   zone.setAttribute('tabindex', '-1');
   zone.style.outline = 'none';

@@ -17,7 +17,7 @@
 <link rel="preload" href="assets/fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/fonts.css?v=1">
 <link rel="stylesheet" href="css/style.css?v=7">
-<link rel="stylesheet" href="css/builder.css?v=29">
+<link rel="stylesheet" href="css/builder.css?v=30">
 <link rel="stylesheet" href="css/cookie.css?v=2">
 <script src="js/metrica.js?v=1"></script>
 </head>
@@ -206,9 +206,11 @@
       </details>
 
       <div class="form-cta">
-        <button class="btn btn-primary btn-lg btn-block" id="downloadBtn2">Скачать готовое резюме · 99 ₽</button>
-        <button class="btn btn-ghost btn-lg btn-block" id="docxBtn2" hidden style="margin-top:10px">Скачать в Word (.docx)</button>
-        <p>Разово, без подписки. Сначала можно посмотреть предпросмотр бесплатно. После оплаты доступны PDF и Word — файл Word открывается в любом офисном пакете, текст из него извлекается.</p>
+        <div class="dl-choice">
+          <button class="btn btn-primary btn-lg" id="downloadBtn2">Скачать готовое резюме · 99 ₽</button>
+          <button class="btn btn-ghost btn-lg" id="docxBtn2" hidden>Скачать Word (.docx)</button>
+        </div>
+        <p id="ctaNote">Разово, без подписки. Предпросмотр бесплатный. После оплаты скачиваете PDF или Word — оба файла входят в один платёж.</p>
       </div>
     </div>
   </section>
@@ -297,7 +299,7 @@
 <script src="js/data-companies.js?v=1"></script>
 <script src="js/data-courses.js?v=1"></script>
 <script src="js/autocomplete.js?v=13"></script>
-<script src="js/app.js?v=36"></script>
+<script src="js/app.js?v=37"></script>
 <script src="js/hints-ui.js?v=8"></script>
 <script src="js/cookie-banner.js?v=2"></script>
 </body>
