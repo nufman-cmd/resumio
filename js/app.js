@@ -202,6 +202,12 @@ async function downloadDOCX() {
       toast('Word временно недоступен. Напишите на ' + (info.support || 'support@rezumio.ru'), true);
       return;
     }
+    if (res.status === 429) {
+      const info = await res.json().catch(() => ({}));
+      const wait = parseInt(res.headers.get('Retry-After') || '', 10);
+      toast(info.message || ('Слишком часто. Повторите через ' + (wait > 0 ? wait : 60) + ' с'), true);
+      return;
+    }
     if (!res.ok) throw new Error('HTTP ' + res.status);
 
     const blob = await res.blob();

@@ -433,6 +433,9 @@ GLOBAL_LIMIT: RateLimiter | None = None
 ORDERS: OrderStore | None = None
 PAY_LIMIT: RateLimiter | None = None
 DOCX_LIMIT: RateLimiter | None = None
+# Отдельный лимит на заказ: после оплаты файл можно качать не чаще
+# одного раза в минуту (требование владельца). Ключ — order_id из токена.
+DOCX_ORDER_LIMIT: RateLimiter | None = None
 FLIGHT: dict[str, threading.Lock] = {}
 FLIGHT_GUARD = threading.Lock()
 
@@ -821,6 +824,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(402, {"error": "payment_required"})
                 log(f"[docx] 402 ip={ip}")
                 return
+            # Оплата подтверждена, но один заказ не должен выкачивать файл
+            # потоком: не чаще одного скачивания в минуту на order_id.
+            if DOCX_ORDER_LIMIT is not None:
+                allowed, retry_after = DOCX_ORDER_LIMIT.allow("order:" + order_id)
+                if not allowed:
+                    self.send_json(
+                        429,
+                        {"error": "download_cooldown",
+                         "message": "Файл уже скачан, повторно через минуту"},
+                        {"Retry-After": str(retry_after)},
+                    )
+                    log(f"[docx] 429 cooldown order={order_id} ip={ip}")
+                    return
 
         try:
             payload = docx_export.build_docx(resume, str(data.get("accent") or ""))
@@ -1169,7 +1185,7 @@ def cleanup_old_logs(root: str, days: int) -> None:
 
 
 def main() -> None:
-    global CACHE, IP_LIMIT, GLOBAL_LIMIT, ORDERS, PAY_LIMIT, DOCX_LIMIT
+    global CACHE, IP_LIMIT, GLOBAL_LIMIT, ORDERS, PAY_LIMIT, DOCX_LIMIT, DOCX_ORDER_LIMIT
     parser = argparse.ArgumentParser(description="Резюмио: статика + прокси подсказок hh.ru")
     parser.add_argument("--dev", action="store_true",
                         help="разрешить бесплатный экспорт Word с 127.0.0.1 (только для разработки)")
@@ -1226,6 +1242,7 @@ def main() -> None:
     ORDERS = OrderStore(CFG.orders_db)
     PAY_LIMIT = RateLimiter(args.pay_rate_ip)
     DOCX_LIMIT = RateLimiter(20, 60)
+    DOCX_ORDER_LIMIT = RateLimiter(1, 60)
 
     server = ThreadingHTTPServer((CFG.host, CFG.port), Handler)
     server.daemon_threads = True

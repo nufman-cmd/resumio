@@ -248,6 +248,40 @@ def main() -> int:
         check(86000 <= ttl <= 86500, f"status: TTL {ttl} с, ожидали ~24 ч")
         print(f"PASS d: /api/pay/status -> paid, access_token={token[:12]}..., expires_at={expires_at} (TTL {ttl} с)")
 
+        # (i) Word: без токена 402, с токеном файл, повтор — 429 на минуту ---
+        hdrs = {"Content-Type": "application/json"}
+        no_token = json.dumps({"resume": {"fio": "Тест Тестов"}}, ensure_ascii=False).encode("utf-8")
+        code, raw, _ = http("POST", base + "/api/export/docx", no_token, hdrs)
+        check(code == 402, f"docx без токена: HTTP {code}, ожидали 402 ({raw[:120]!r})")
+        print("PASS i1: /api/export/docx без токена -> 402 payment_required")
+
+        docx_body = json.dumps(
+            {
+                "resume": {"fio": "Тест Тестов", "position": "Инженер"},
+                "accent": "#0B3D2E",
+                "order_id": order_id,
+                "access_token": token,
+                "expires_at": expires_at,
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
+        code, raw, headers = http("POST", base + "/api/export/docx", docx_body, hdrs)
+        check(code == 200 and raw[:2] == b"PK",
+              f"docx #1: HTTP {code}, ожидали 200 с ZIP ({raw[:80]!r})")
+        print(f"PASS i2: /api/export/docx по оплаченному заказу -> 200, {len(raw)} байт")
+
+        code, raw, headers = http("POST", base + "/api/export/docx", docx_body, hdrs)
+        try:
+            second = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            second = {}
+        check(code == 429, f"docx #2: HTTP {code}, ожидали 429 ({raw[:120]!r})")
+        check(second.get("error") == "download_cooldown", f"docx #2: ответ {second}")
+        retry_after = int(headers.get("Retry-After", "0") or 0)
+        check(0 < retry_after <= 61, f"docx #2: Retry-After={retry_after!r}")
+        print(f"PASS i3: повторное скачивание того же заказа -> 429 download_cooldown "
+              f"(Retry-After {retry_after} с)")
+
         # (e) идемпотентность -------------------------------------------------
         before = read_orders(orders_path)[order_id]
         code, raw = webhook_request(base, order_id, "PROD-1", DEMO_SECRET)
@@ -313,7 +347,7 @@ def main() -> int:
               f"restart: статус {status}, ожидали paid")
         print("PASS h: после рестарта сервера заказ остался paid")
 
-        print("ALL PASS (a-h)")
+        print("ALL PASS (a-i)")
         return 0
     except Exception as exc:  # noqa: BLE001 — тест должен показать причину
         exit_code = 1
