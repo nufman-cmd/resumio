@@ -73,6 +73,14 @@ function syncWatermark() {
   if (wm) wm.hidden = hasAccess();
 }
 
+/* ---------- Яндекс.Метрика: события воронки ---------- */
+const YM_COUNTER = 114785731;
+function ymGoal(name, params) {
+  try {
+    if (typeof window.ym === 'function') window.ym(YM_COUNTER, 'reachGoal', name, params || {});
+  } catch (e) { /* аналитика не должна ломать страницу */ }
+}
+
 /* ---------- Доступ к результату: PDF + Word после оплаты ---------- */
 const TOKEN_KEY = 'rezumeio_token_v1';
 
@@ -207,6 +215,7 @@ async function downloadDOCX() {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
+    ymGoal('docx_download', { template: state.template || '' });
     toast('Word готов — откройте в Word, LibreOffice или Google Документах');
   } catch (err) {
     console.error(err);
@@ -1625,6 +1634,7 @@ async function generatePDF() {
       }
     }
     pdf.save(filename);
+    ymGoal('pdf_download', { template: state.template || '' });
     toast('PDF готов — проверьте загрузки');
   } catch (err) {
     console.error(err);
@@ -1696,6 +1706,7 @@ function bindPayment() {
     lastFocused = src || document.activeElement;
     if (lastFocused && lastFocused.blur) lastFocused.blur();
     modal.classList.add('show');
+    ymGoal('paywall_open');
   };
   const close = () => {
     modal.classList.remove('show');

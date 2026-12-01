@@ -8,7 +8,10 @@
 <meta name="description" content="Страница возврата после оплаты доступа к скачиванию резюме в PDF.">
 <meta name="robots" content="noindex, follow">
 <meta name="theme-color" content="#0B3D2E">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="stylesheet" href="css/fonts.css?v=1">
 <link rel="stylesheet" href="css/legal.css?v=1">
 <style>
@@ -165,8 +168,16 @@
     return 'Доступ действует до ' + hh + ':' + mm + ' (' + d.toLocaleDateString('ru-RU') + ')';
   }
 
+  var goalSent = false;
   function onPaid(data) {
     grantAccess();
+    /* цель в Метрике: оплата подтверждена (один раз за визит) */
+    if (!goalSent) {
+      goalSent = true;
+      try {
+        if (typeof window.ym === 'function') window.ym(114785731, 'reachGoal', 'pay_success');
+      } catch (e) {}
+    }
     var sub = formatExpiry(data && data.expires_at);
     show('paid', '✅', 'Оплата получена, доступ на 24 часа открыт',
       'Вернитесь в конструктор и скачайте резюме в PDF — без водяных знаков и ограничений.',
