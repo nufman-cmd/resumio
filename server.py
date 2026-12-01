@@ -816,10 +816,6 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(data, dict):
             self.send_json(400, {"error": "bad json"})
             return
-        resume = data.get("resume")
-        if not isinstance(resume, dict):
-            self.send_json(400, {"error": "resume required"})
-            return
 
         pay_host, _, _ = prodamus_credentials()
         # Локальность определяем по адресу TCP-соединения, а не по
@@ -829,12 +825,21 @@ class Handler(BaseHTTPRequestHandler):
         # TCP-соединения у внешних запросов тоже 127.0.0.1. Бесплатную выдачу
         # разрешаем только при явно включённом режиме разработки.
         local_request = bool(getattr(CFG, "dev", False)) and peer in ("127.0.0.1", "::1", "localhost")
+        # Платёжка не настроена — это поломка на нашей стороне, а не ошибка
+        # в запросе. Отвечаем 503 до разбора полей: человеку нужно письмо
+        # в поддержку, а не «resume required».
+        if not local_request and not pay_host:
+            self.send_json(503, {"error": "payment_unavailable",
+                                 "support": "support@rezumio.ru"})
+            log(f"[docx] 503 payment_not_configured ip={ip}")
+            return
+
+        resume = data.get("resume")
+        if not isinstance(resume, dict):
+            self.send_json(400, {"error": "resume required"})
+            return
+
         if not local_request:
-            if not pay_host:
-                self.send_json(503, {"error": "payment_unavailable",
-                                     "support": "support@rezumio.ru"})
-                log(f"[docx] 503 payment_not_configured ip={ip}")
-                return
             order_id = data.get("order_id")
             token = data.get("access_token")
             try:
